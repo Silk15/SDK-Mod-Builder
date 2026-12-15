@@ -1,0 +1,11 @@
+{
+  "name": "com.silk.modbuilder",
+  "version": "1.0.1",
+  "displayName": "SDK Mod Builder",
+  "description": "Alternative versions of the Asset Bundle Builder and Addressables Groups windows made to help speed up the very boring process of creating and adding groups, jsons and assets.",
+  "unity": "2021.3",
+  "keywords": ["utility", "tools"],
+  "author": {
+    "name": "Silk15"
+  }
+}

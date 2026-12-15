@@ -1,0 +1,518 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using TriInspector.Utilities;
+using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.IMGUI.Controls;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace ThunderRoad.Mods
+{
+    public class ModBuilderWindow : EditorWindow
+    {
+        public static Texture2D VerticalDots => EditorGUIUtility.FindTexture("d__Menu");
+        public static Texture2D PlusMore => EditorGUIUtility.FindTexture("d_Toolbar Plus More");
+        
+        public ModsConfig config;
+        public Vector2 scrollPosition;
+
+        public SearchField searchField;
+        public string search;
+
+        public bool hidePrivateMods;
+        public string gameExePath;
+        public bool clearCache;
+        public bool autoSave;
+        public bool runGameAfterBuild;
+        public bool checkBeforeBuilding;
+        public string runGameArguments;
+        public bool cleanDestination = true;
+
+        [MenuItem("Tools/Mods/Mod Builder (SDK)")]
+        public static void ShowWindow()
+        {
+            ModBuilderWindow window = GetWindow<ModBuilderWindow>("Mod Builder (SDK)");
+            window.minSize = new Vector2(350, 400);
+            window.Show();
+        }
+
+        public void OnEnable()
+        {
+            config = ModsConfig.Instance;
+            searchField = new SearchField();
+            gameExePath = EditorPrefs.GetString("TRAB.GameExePath");
+            clearCache = EditorPrefs.GetBool("TRAB.ClearCache");
+            autoSave = EditorPrefs.GetBool("TRMB.AutoSave");
+            checkBeforeBuilding = EditorPrefs.GetBool("TRMB.SaveBeforeBuilding");
+            runGameAfterBuild = EditorPrefs.GetBool("TRAB.RunGameAfterBuild");
+            cleanDestination = EditorPrefs.GetBool("TRAB.CleanDestination");
+            runGameArguments = EditorPrefs.GetString("TRAB.RunGameArguments");
+            hidePrivateMods = EditorPrefs.GetBool("TRAB.HidePrivateMods");
+        }
+
+        public void OnGUI()
+        {
+            DrawToolbar();
+            DrawScroll();
+
+            GUI.backgroundColor = Color.white;
+            DrawBottomMenu();
+        }
+
+        public void DrawToolbar()
+        {
+            using (new GUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                if (GUILayout.Button("Expand All", EditorStyles.toolbarButton, GUILayout.MinWidth(100f)))
+                {
+                    foreach (Mod mod in config.mods)
+                    {
+                        mod.modFoldedOut = true;
+                        EditorUtility.SetDirty(mod);
+                    }
+                    
+                    AssetDatabase.SaveAssets();
+                }
+
+                if (GUILayout.Button("Collapse All", EditorStyles.toolbarButton, GUILayout.MinWidth(100f)))
+                {
+                    foreach (Mod mod in config.mods)
+                    {
+                        mod.modFoldedOut = false;
+                        EditorUtility.SetDirty(mod);
+                    }
+                    
+                    AssetDatabase.SaveAssets();
+                }
+                
+                config.colorBackgrounds = EditorGUILayout.ToggleLeft(new GUIContent("Color Backgrounds", "Adds color to everything, makes it easier on the eyes but can be distracting."), config.colorBackgrounds, GUILayout.MinWidth(10));
+                autoSave = EditorGUILayout.ToggleLeft(new GUIContent("Auto Save", "Enables auto-saving for everything you change in the Mod Builder."), autoSave, GUILayout.MinWidth(10));
+                EditorPrefs.SetBool("TRMB.AutoSave", autoSave);
+                
+                checkBeforeBuilding = EditorGUILayout.ToggleLeft(new GUIContent("Check Before Building", "Enables an optional prompt to confirm you want to build the selected mods. If this is disabled, your mods will instantly build when you press the button."), checkBeforeBuilding, GUILayout.MinWidth(10));
+                EditorPrefs.SetBool("TRMB.CheckBeforeBuilding", checkBeforeBuilding);
+                
+                hidePrivateMods = EditorGUILayout.ToggleLeft(new GUIContent("Hide Private Mods", "Allows you to mark mods as private/WIP."), hidePrivateMods, GUILayout.MinWidth(10));
+                EditorPrefs.SetBool("TRAB.HidePrivateMods", hidePrivateMods);
+                
+                search = searchField.OnToolbarGUI(search);
+            }
+        }
+
+        public void DrawScroll()
+        {
+            if (config.mods.Count == 0)
+            {
+                EditorGUILayout.LabelField("No Mod assets found! Use \"Tools/Mods/Convert (Asset Bundles -> Mods)\" to update your Asset Bundle Groups.");
+                return;
+            }
+            
+            using (GUILayout.ScrollViewScope scrollViewScope = new(scrollPosition, GUILayout.ExpandHeight(true)))
+            {
+                scrollPosition = scrollViewScope.scrollPosition;
+                foreach (Mod mod in config.mods)
+                {
+                    if (mod == null) continue;
+                    if (mod.isPrivateMod && hidePrivateMods) continue;
+                    DrawMod(mod);
+                }
+            }
+        }
+
+        public void DrawMod(Mod mod)
+        {
+            if (mod.name == "Default" || mod == null || !MatchesSearch(mod.name)) return;
+            if (config.colorBackgrounds) GUI.backgroundColor = mod.Color == Color.clear ? Color.white : mod.Color;
+
+            using (new EditorGUILayout.VerticalScope("helpbox"))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUIStyle menuButtonStyle = new(GUIStyle.none)
+                    {
+                        alignment = TextAnchor.MiddleCenter
+                    };
+
+                    Rect menuRect = GUILayoutUtility.GetRect(new GUIContent(VerticalDots), menuButtonStyle, GUILayout.Width(16f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                    if (GUI.Button(menuRect, new GUIContent(VerticalDots), menuButtonStyle))
+                    {
+                        GenericMenu menu = new();
+                        menu.AddItem(new GUIContent("Rename Folder"), false, () => mod.RenameFolder());
+                        menu.AddSeparator("");
+                        menu.AddItem(new GUIContent("Remove"), false, () =>
+                        {
+                            bool sure = EditorUtility.DisplayDialog("Are You Sure?", "Are you sure you would like to delete this mod? This will not delete your Addressables or Jsons.", "Yes", "No");
+                            if (!sure) return;
+
+                            AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(mod));
+                            AssetDatabase.Refresh();
+                            ModsConfig.Validate();
+                        });
+
+                        menu.ShowAsContext();
+                    }
+
+                    mod.modFoldedOut = EditorGUILayout.Foldout(mod.modFoldedOut, mod.name, true, EditorStyles.foldout);
+
+                    GUILayout.FlexibleSpace();
+                    Rect rect = GUILayoutUtility.GetRect(135f, EditorGUIUtility.singleLineHeight);
+                    EditorGUI.LabelField(rect, $"{mod.addressableAssetGroups.Count} Addressable Group{(mod.addressableAssetGroups.Count == 1 ? "" : "s")}", EditorStyles.label);
+                    if (config.colorBackgrounds)
+                    {
+                        Rect colorRect = GUILayoutUtility.GetRect(EditorGUIUtility.singleLineHeight, EditorGUIUtility.singleLineHeight, GUILayout.Width(EditorGUIUtility.singleLineHeight));
+                        mod.Color = EditorGUI.ColorField(colorRect, GUIContent.none, mod.Color, false, true, false);
+                    }
+
+                    if (!mod.modFoldedOut) return;
+                }
+
+                using (new TriGuiHelper.GuiColorScope(Color.white))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        using (EditorGUI.ChangeCheckScope changeCheckScope = new())
+                        {
+                            DrawBar(false);
+                            mod.selected = EditorGUILayout.ToggleLeft("Build", mod.selected, GUILayout.Width(70), GUILayout.MinWidth(10f));
+                            mod.compileConnectedProjects = EditorGUILayout.ToggleLeft("Compile Connected Projects", mod.compileConnectedProjects, GUILayout.Width(190), GUILayout.MinWidth(10f));
+                            if (mod.addressableAssetGroups.Count > 0)
+                            {
+                                DrawBar();
+                                GUILayout.Label("Mod Addressables Groups", GUILayout.ExpandWidth(true), GUILayout.MinWidth(200));
+                            }
+
+                            GUILayout.FlexibleSpace();
+
+                            DrawBar();
+                            mod.exportAfterBuild = EditorGUILayout.ToggleLeft("Export", mod.exportAfterBuild, GUILayout.Width(80f), GUILayout.MinWidth(10f));
+                            DrawBar();
+                            mod.exportMode = (AssetBundleBuilderGUI.ExportMode)EditorGUILayout.EnumPopup(GUIContent.none, mod.exportMode, GUILayout.Width(80f));
+                            GUILayout.Space(4f);
+                            DrawBar();
+                            mod.zipCatalogFiles = EditorGUILayout.ToggleLeft("Export Jsons", mod.zipCatalogFiles, GUILayout.Width(100f), GUILayout.MinWidth(10f));
+                            DrawBar(false);
+
+                            if (changeCheckScope.changed)
+                            {
+                                EditorUtility.SetDirty(mod);
+                                AssetDatabase.SaveAssets();
+                            }
+                        }
+                    }
+
+                    GUILayout.Space(2f);
+                    Rect rectSplit = GUILayoutUtility.GetRect(0, position.width, 1f, 1f);
+                    EditorGUI.DrawRect(rectSplit, new(0.12941176470588237f, 0.12941176470588237f, 0.12941176470588237f, 1f));
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        using (new EditorGUI.DisabledScope(true))
+                            EditorGUILayout.ObjectField(GUIContent.none, mod, typeof(Mod), true, GUILayout.Height(EditorGUIUtility.singleLineHeight * 2 + EditorGUIUtility.standardVerticalSpacing * 2 + 14), GUILayout.Width(270));
+
+                        if (mod.addressableAssetGroups.Count > 0)
+                            DrawModAddressables(mod);
+
+                        GUILayout.FlexibleSpace();
+                        using (new EditorGUILayout.VerticalScope())
+                        {
+                            if (GUILayout.Button("Open Windows Folder", GUILayout.Width(182f), GUILayout.Height(EditorGUIUtility.singleLineHeight + 8)))
+                            {
+                                AssetBundleBuilder.exportFolderName = mod.folderName;
+                                string path = AssetBundleBuilder.assetsLocalPath;
+                                if (!Directory.Exists(path)) Directory.CreateDirectory(path);
+                                EditorUtility.RevealInFinder(path);
+                            }
+
+                            if (GUILayout.Button("Open Catalog Folder", GUILayout.Width(182f), GUILayout.Height(EditorGUIUtility.singleLineHeight + 8)))
+                                mod.OpenCatalogFolder();
+                        }
+
+                        using (new EditorGUILayout.VerticalScope())
+                        {
+                            if (GUILayout.Button("Export Jsondb", GUILayout.Width(112f), GUILayout.Height(EditorGUIUtility.singleLineHeight + 8))) ExportJsondb(mod);
+                            if (GUILayout.Button("Export Jsons", GUILayout.Width(112f), GUILayout.Height(EditorGUIUtility.singleLineHeight + 8))) ExportJsons(mod);
+                        }
+                    }
+                }
+            }
+        }
+
+        public void DrawModAddressables(Mod mod)
+        {
+            float height = EditorGUIUtility.singleLineHeight * 2 + EditorGUIUtility.standardVerticalSpacing * 2 + 16;
+
+            using (new EditorGUILayout.VerticalScope())
+            using (EditorGUILayout.ScrollViewScope scrollViewScope = new(mod.groupsScroll, GUILayout.Height(height)))
+            {
+                mod.groupsScroll = scrollViewScope.scrollPosition;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    for (int i = 0; i < mod.addressableAssetGroups.Count; i++)
+                    {
+                        if (i % 2 == 0) EditorGUILayout.BeginVertical();
+                        using (new EditorGUI.DisabledScope(true)) EditorGUILayout.ObjectField(GUIContent.none, mod.addressableAssetGroups[i], typeof(AddressableAssetGroup), true);
+                        if (i % 2 == 1 || i == mod.addressableAssetGroups.Count - 1) EditorGUILayout.EndVertical();
+                    }
+                }
+            }
+        }
+
+        public void DrawBottomMenu()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
+                {
+                    GUILayout.Label("Building", EditorStyles.boldLabel);
+
+                    if (GUILayout.Button("Build Selected Bundles"))
+                    {
+                        if (checkBeforeBuilding)
+                        {
+                            int count = config.mods.Count(m => m.selected);
+                            bool result = EditorUtility.DisplayDialog("Are You Sure?", $"This will build {count} {(count == 1 ? "mod" : "mods")} and may take a while.", "Yes", "No");
+                            if (!result) return;
+                        }
+
+                        if (autoSave)
+                        {
+                            AssetDatabase.SaveAssets();
+                            EditorSceneManager.SaveScene(SceneManager.GetActiveScene());
+                        }
+                        
+                        EditorApplication.delayCall += DelayCall;
+                    }
+
+                    GUILayout.Space(2f);
+                    clearCache = EditorGUILayout.ToggleLeft("Clear Build Cache", clearCache);
+                    EditorPrefs.SetBool("TRAB.ClearCache", clearCache);
+                }
+
+                using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
+                {
+                    GUILayout.Label("Set Platform", EditorStyles.boldLabel);
+
+                    if (GUILayout.Button("Windows")) SDKTools.SetWindowsQualityAndPlatform();
+                    if (GUILayout.Button("Android")) SDKTools.SetAndroidQualityAndPlatform();
+
+                }
+
+                using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
+                {
+                    GUILayout.Label("Management", EditorStyles.boldLabel);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        using (new EditorGUILayout.VerticalScope())
+                        {
+                            if (GUILayout.Button("Create New Mod"))
+                            {
+                                if (!EditorInputDialog.Show("Create New Mod", "Please type a name for the new mod.", "NewMod", "OK", "Cancel", out string assetName)) return;
+                                if (ModsConfig.IsNameTaken(assetName, out Mod mod))
+                                {
+                                    EditorUtility.DisplayDialog($"Mod Already Exists", $"A mod with the name {mod?.modName} already exists. Please choose a different name", "Ok");
+                                    return;
+                                }
+
+                                ModsConfig.CreateNew(assetName);
+                            }
+
+                            if (GUILayout.Button("Open Addressables Window")) EditorApplication.ExecuteMenuItem("Tools/Addressables Groups (SDK)");
+                        }
+
+                        if (GUILayout.Button(new GUIContent(EditorGUIUtility.FindTexture("d_console.warnicon"), "Validate all bundles to remove null entries and groups"), GUILayout.Width(EditorGUIUtility.singleLineHeight * 2.2f), GUILayout.Height(EditorGUIUtility.singleLineHeight * 2.2f)))
+                        {
+                            AddressableAssetSettingsDefaultObject.Settings.RemoveMissingAddressableReferences();
+                            foreach (Mod mod in config.mods)
+                            {
+                                mod.addressableAssetGroups.RemoveAll(r => r == null);
+                                config.OnValidate();
+                            }
+
+                            EditorUtility.SetDirty(config);
+                            EditorUtility.SetDirty(AddressableAssetSettingsDefaultObject.Settings);
+                        }
+                    }
+                }
+            }
+
+            using (new EditorGUILayout.VerticalScope("helpbox"))
+            {
+                GUILayout.Label("Export Parameters", EditorStyles.boldLabel);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    runGameAfterBuild = EditorGUILayout.ToggleLeft("Run Game After Build", runGameAfterBuild, GUILayout.Width(160));
+                    EditorPrefs.SetBool("TRAB.RunGameAfterBuild", runGameAfterBuild);
+                    
+                    cleanDestination = EditorGUILayout.ToggleLeft("Clean Destination", cleanDestination, GUILayout.Width(160));
+                    EditorPrefs.SetBool("TRAB.CleanDestination", cleanDestination);
+                    
+                    GUILayout.FlexibleSpace();
+                }
+
+                GUILayout.Space(4f);
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label("Launch Arguments", EditorStyles.boldLabel, GUILayout.Width(120));
+                    runGameArguments = GUILayout.TextField(runGameArguments, GUILayout.ExpandWidth(true));
+                    EditorPrefs.SetString("TRAB.RunGameArguments", runGameArguments);
+
+                    if (GUILayout.Button("Run Game", GUILayout.Width(90)))
+                    {
+                    }
+
+                    if (GUILayout.Button("Stop Game", GUILayout.Width(90)))
+                    {
+                    }
+                }
+
+                GUILayout.Space(4f);
+                Rect bar = GUILayoutUtility.GetRect(1f, 999f, 1, 1, GUILayout.ExpandWidth(true));
+                EditorGUI.DrawRect(bar, new(0.12941176470588237f, 0.12941176470588237f, 0.12941176470588237f, 1f));
+                GUILayout.Space(4f);
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(new GUIContent("Game Exe Path"), EditorStyles.boldLabel, GUILayout.Width(120));
+                    if (GUILayout.Button(gameExePath, new GUIStyle("textField")))
+                    {
+                        gameExePath = EditorUtility.OpenFilePanel("Select game executable", "", "exe");
+                        if (!AssetBundleBuilderGUI.CheckGameExe(gameExePath))
+                        {
+                            gameExePath = null;
+                        }
+
+                        EditorPrefs.SetString("TRAB.GameExePath", gameExePath);
+                    }
+                }
+            }
+        }
+
+        private void DelayCall()
+        {
+            EditorApplication.delayCall -= DelayCall;
+            foreach (Mod mod in config.mods)
+            {
+                if (mod == null) continue;
+                if (string.IsNullOrEmpty(mod.folderName))
+                    mod.folderName = mod.name;
+            }
+
+            Mod firstSelectedMod = config.mods.FirstOrDefault(m => m != null && m.selected);
+            if (firstSelectedMod != null) AssetBundleBuilder.exportFolderName = firstSelectedMod.folderName;
+
+            AssetBundleBuilderGUI.assetBundleGroups.Clear();
+            AssetBundleBuilderGUI.assetBundleGroups.AddRange(config.mods.Where(m => m != null));
+            AssetBundleBuilderGUI.clearCache = clearCache;
+            AssetBundleBuilderGUI.gameExePath = gameExePath;
+            AssetBundleBuilderGUI.cleanDestination = cleanDestination;
+            AssetBundleBuilderGUI.runGameArguments = runGameArguments;
+            AssetBundleBuilderGUI.runGameAfterBuild = runGameAfterBuild;
+
+            foreach (Mod mod in config.mods)
+            {
+                if (mod == null || !mod.selected) continue;
+                AssetBundleBuilder.exportFolderName = mod.folderName;
+
+                if (mod.isMod && !mod.scriptBridges.IsNullOrEmpty())
+                {
+                    Debug.Log($"[Mods] Building mod assemblies to destination: {AssetBundleBuilder.assembliesLocalPath}");
+                    ConcurrentBag<ScriptBridge.BuildResult> results = new();
+                    QualityLevel qualityLevel = Common.GetQualityLevel();
+                    string buildPath = mod.GetAssemblyStagingPath(qualityLevel);
+                    Task buildDllsTask = Task.Run(() =>
+                    {
+                        foreach (ScriptBridge scriptBridge in mod.scriptBridges)
+                            scriptBridge.BuildDlls(buildPath, qualityLevel, result => results.Add(result));
+                    });
+                    
+                    buildDllsTask.Wait();
+                    int lastCount = -1;
+                    int totalCount = mod.scriptBridges.Count;
+                    while (results.Count < mod.scriptBridges.Count)
+                    {
+                        if (results.Count != lastCount)
+                        {
+                            lastCount = results.Count;
+                            EditorUtility.DisplayProgressBar("Build Assemblies", $"Waiting for assemblies to finish building... {lastCount}/{totalCount} built.", (float)lastCount / totalCount);
+                        }
+                    }
+                    EditorUtility.ClearProgressBar();
+                    if (results.Contains(ScriptBridge.BuildResult.Exception) || results.Contains(ScriptBridge.BuildResult.Failure))
+                    {
+                        Debug.LogError("[Mods] Assembly build failed, aborting asset build, check the console for more information.");
+                        return;
+                    }
+                }
+            }
+
+            MethodInfo methodInfo = typeof(AssetBundleBuilderGUI).GetMethod("BuildSelected", BindingFlags.Static | BindingFlags.NonPublic);
+            methodInfo?.Invoke(null, null);
+        }
+
+        public void OnDestroy() =>  EditorApplication.delayCall -= DelayCall;
+
+        public bool MatchesSearch(string name)
+        {
+            if (string.IsNullOrEmpty(search)) return true;
+            if (name.ToLower().Contains(search.ToLower())) return true;
+            return false;
+        }
+
+        public void DrawBar(bool drawSpace = true)
+        {
+            Rect bar = GUILayoutUtility.GetRect(1f, 1f, 0, EditorGUIUtility.singleLineHeight + 4);
+            bar.width = 1f;
+            bar.y += 2f;
+            EditorGUI.DrawRect(bar, new(0.12941176470588237f, 0.12941176470588237f, 0.12941176470588237f, 1f));
+            if (drawSpace) GUILayout.Space(4f);
+        }
+
+        public void ExportJsons(AssetBundleGroup assetBundleGroup)
+        {
+            string catalogFullPath = Path.Combine(Directory.GetCurrentDirectory(), ThunderRoadSettings.current.catalogsEditorPath, "Mods", assetBundleGroup.folderName);
+
+            var exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);
+            string destinationDir = Path.Combine(exeDirectory, $"{Path.GetFileNameWithoutExtension(AssetBundleBuilderGUI.gameExePath)}_Data/StreamingAssets/Mods", assetBundleGroup.folderName);
+
+            if (!Directory.Exists(destinationDir))
+                Directory.CreateDirectory(destinationDir);
+
+            foreach (string sourcePath in Directory.GetFiles(catalogFullPath, "*", SearchOption.AllDirectories))
+            {
+                string relativePath = Path.GetRelativePath(catalogFullPath, sourcePath);
+                string destPath = Path.Combine(destinationDir, relativePath);
+
+                string destSubDir = Path.GetDirectoryName(destPath);
+                if (!Directory.Exists(destSubDir))
+                    Directory.CreateDirectory(destSubDir);
+
+                File.Copy(sourcePath, destPath, overwrite: true);
+                Debug.Log($"[Mods] Copied {sourcePath} to {destPath}");
+            }
+        }
+
+        public void ExportJsondb(AssetBundleGroup assetBundleGroup)
+        {
+            string catalogFullPath = Path.Combine(Directory.GetCurrentDirectory(), ThunderRoadSettings.current.catalogsEditorPath, "Mods", assetBundleGroup.folderName);
+            string jsonDbPath = AssetBundleBuilderGUI.ZipCatalogFiles(catalogFullPath, assetBundleGroup.folderName);
+
+            var exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);
+            string destinationDir = Path.Combine(exeDirectory, $"{Path.GetFileNameWithoutExtension(AssetBundleBuilderGUI.gameExePath)}_Data/StreamingAssets/Mods", assetBundleGroup.folderName);
+
+            if (!Directory.Exists(destinationDir))
+                Directory.CreateDirectory(destinationDir);
+
+            string sourceFile = Path.Combine(jsonDbPath, $"{assetBundleGroup.folderName}.jsondb");
+            string destFile = Path.Combine(destinationDir, $"{assetBundleGroup.folderName}.jsondb");
+
+            File.Copy(sourceFile, destFile, overwrite: true);
+            Debug.Log($"[Mods] Copied {sourceFile} to {destFile}");
+        }
+    }
+}

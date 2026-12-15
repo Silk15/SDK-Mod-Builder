@@ -1,0 +1,2 @@
+- [Fix] Renaming mod bundles and groups
+- [Fix] Deleting mod bundles and groups
