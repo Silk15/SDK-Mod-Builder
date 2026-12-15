@@ -1,5 +1,12 @@
 A cleaner replacement for the SDK's **Asset Bundle Builder** and Unity's **Addressables Groups** windows so you don't have to manually create and link groups, JSONs, and assets by hand, just to forget about a bundle and wonder why your mod isn't working for 30 minutes.
 
+## Installation (Git URL)
+
+1. Make sure **Git** is installed on your system (and **Git LFS** if required).
+2. In Unity, open **Window > Package Manager**.
+3. Click **`+`** in the top-left and select **Install package from git URL**.
+4. Paste the repository URL: `https://github.com/Silk15/SDK-Mod-Builder.git`
+   
 ## Mod (`Create -> ThunderRoad -> Mods`)
 
 An extension of an "Asset Bundle Group" that keeps all your mod's groups in one place. It automatically links everything to your mod and updates your JSONs, Addressable Groups, and manifest across your project.
