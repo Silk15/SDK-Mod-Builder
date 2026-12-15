@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
@@ -9,7 +10,7 @@ namespace ThunderRoad.Mods
     public class AssetLabelPopup : PopupWindowContent
     {
         public AddressableAssetSettings settings;
-        public AddressableAssetEntry entry;
+        public List<AddressableAssetEntry> entries = new();
         public Action onUpdateCallback;
 
         public GUIStyle searchFieldStyle;
@@ -17,9 +18,9 @@ namespace ThunderRoad.Mods
 
         public string searchString = "";
 
-        public AssetLabelPopup(AddressableAssetEntry entry, AddressableAssetSettings settings, Action onUpdateCallback)
+        public AssetLabelPopup(List<AddressableAssetEntry> entries, AddressableAssetSettings settings, Action onUpdateCallback)
         {
-            this.entry = entry;
+            this.entries = entries;
             this.settings = settings;
             this.onUpdateCallback = onUpdateCallback;
         }
@@ -35,18 +36,9 @@ namespace ThunderRoad.Mods
             GUILayout.Space(5);
 
             List<string> allLabels = settings.GetLabels();
-            if (allLabels.Contains("Windows") && allLabels.Contains("Android"))
-            {
-                allLabels.Insert(0, "Windows");
-                allLabels.Insert(1, "Android");
-            }
-            
-            if (allLabels.Contains("High") && allLabels.Contains("Low"))
-            {
-                allLabels.Insert(0, "High");
-                allLabels.Insert(1, "Low");
-            }
-            
+            foreach (string pinned in new[] { "Low", "High", "Android", "Windows" })
+                if (allLabels.Remove(pinned)) allLabels.Insert(0, pinned);
+
             using (EditorGUILayout.ScrollViewScope scrollViewScope = new(scrollPosition, "box", GUILayout.ExpandHeight(true)))
             {
                 scrollPosition = scrollViewScope.scrollPosition;
@@ -55,12 +47,14 @@ namespace ThunderRoad.Mods
                     if (!string.IsNullOrEmpty(searchString) && !label.Contains(searchString, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    bool isApplied = entry.labels.Contains(label);
+                    bool isApplied = entries.All(e => e.labels.Contains(label));
                     bool toggleState = EditorGUILayout.ToggleLeft(label, isApplied);
 
                     if (toggleState != isApplied)
                     {
-                        entry.SetLabel(label, toggleState);
+                        foreach (AddressableAssetEntry entry in entries)
+                            entry.SetLabel(label, toggleState);
+
                         EditorUtility.SetDirty(settings);
                         onUpdateCallback?.Invoke();
                     }
@@ -72,7 +66,9 @@ namespace ThunderRoad.Mods
                 if (!allLabels.Contains(searchString))
                 {
                     settings.AddLabel(searchString);
-                    entry.SetLabel(searchString, true);
+                    foreach (AddressableAssetEntry entry in entries)
+                        entry.SetLabel(searchString, true);
+
                     EditorUtility.SetDirty(settings);
                     onUpdateCallback?.Invoke();
                 }

@@ -245,7 +245,10 @@ namespace ThunderRoad.Mods
 
             if (GUI.Button(buttonRect, labelDisplay, buttonStyle))
             {
-                AssetLabelPopup popup = new(entry, Settings, Reload);
+                List<AddressableAssetEntry> targetEntries = GetSelection().Select(id => entries.TryGetValue(id, out AddressableAssetEntry selected) ? selected : null).Where(selected => selected != null && selected != entry).Distinct().ToList();
+                targetEntries.Insert(0, entry);
+
+                AssetLabelPopup popup = new(targetEntries, Settings, Reload);
                 PopupWindow.Show(buttonRect, popup);
             }
         }
@@ -517,6 +520,31 @@ namespace ThunderRoad.Mods
                 List<AddressableTreeViewItem> items = currentSelection.Select(selId => FindItem(selId, rootItem) as AddressableTreeViewItem).ToList();
                 if (items.Any(i => i.depth == 2))
                 {
+                    List<AddressableAssetEntry> selectedEntries = items
+                        .Where(i => i.depth == 2 && entries.ContainsKey(i.id) && entries[i.id] != null)
+                        .Select(i => entries[i.id])
+                        .Distinct()
+                        .ToList();
+
+                    foreach (string label in Settings.GetLabels())
+                    {
+                        bool allHaveLabel = selectedEntries.All(e => e.labels.Contains(label));
+                        menu.AddItem(new GUIContent($"Labels/{label}"), allHaveLabel, () =>
+                        {
+                            bool shouldAdd = !allHaveLabel;
+                            foreach (AddressableAssetEntry entry in selectedEntries)
+                            {
+                                entry.SetLabel(label, shouldAdd);
+                                EditorUtility.SetDirty(entry.parentGroup);
+                            }
+
+                            EditorUtility.SetDirty(Settings);
+                            AssetDatabase.SaveAssets();
+                            Reload();
+                        });
+                    }
+
+                    menu.AddSeparator("");
                     menu.AddItem(new GUIContent("Simplify Addresses"), false, () =>
                     {
                         foreach (AddressableTreeViewItem assetItem in items.Where(i => i.depth == 2))
@@ -530,19 +558,13 @@ namespace ThunderRoad.Mods
                     menu.AddSeparator("");
                     menu.AddItem(new GUIContent("Remove"), false, () =>
                     {
-                        List<AddressableAssetEntry> selectedEntries = new();
-                        foreach (AddressableTreeViewItem assetItem in items.Where(i => i.depth == 2))
-                        {
-                            if (entries.TryGetValue(assetItem.id, out AddressableAssetEntry entry))
-                                selectedEntries.Add(entry);
-                        }
-
                         for (int i = selectedEntries.Count - 1; i >= 0; i--)
                         {
                             AddressableAssetEntry entry = selectedEntries[i];
                             entry.parentGroup.RemoveAssetEntry(entry);
                         }
 
+                        EditorUtility.SetDirty(Settings);
                         Reload();
                     });
                 }

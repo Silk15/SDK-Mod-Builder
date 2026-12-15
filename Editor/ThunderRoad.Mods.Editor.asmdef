@@ -1,0 +1,23 @@
+{
+    "name": "ThunderRoad.Mods.Editor",
+    "rootNamespace": "",
+    "references": [
+        "GUID:9e24947de15b9834991c9d8411ea37cf",
+        "GUID:69448af7b92c7f342b298e06a37122aa",
+        "GUID:324caed91501a9c47a04ebfd87b68794",
+        "GUID:e851236b9ac2b9b4eaaa99506366edea",
+        "GUID:270d048a808d7de489542fd0df53923c",
+        "GUID:e653bc590854a5244a0cfe829a7fbbe2",
+        "GUID:b9d9b63c25b549b418c0cc6c137dbdb2",
+        "GUID:e02ffc5370a8b774b963ab81c0b8ef59"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
