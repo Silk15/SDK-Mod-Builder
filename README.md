@@ -2,7 +2,6 @@ A cleaner replacement for the SDK's **Asset Bundle Builder** and Unity's **Addre
 
 ## Installation (Git URL)
 
-1. Make sure **Git** is installed on your system (and **Git LFS** if required).
 2. In Unity, open **Window > Package Manager**.
 3. Click **`+`** in the top-left and select **Install package from git URL**.
 4. Paste the repository URL: `https://github.com/Silk15/SDK-Mod-Builder.git`
