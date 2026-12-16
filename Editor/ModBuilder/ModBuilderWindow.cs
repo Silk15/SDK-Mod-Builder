@@ -411,8 +411,7 @@ namespace ThunderRoad.Mods
             foreach (Mod mod in config.mods)
             {
                 if (mod == null) continue;
-                if (string.IsNullOrEmpty(mod.folderName))
-                    mod.folderName = mod.name;
+                if (string.IsNullOrEmpty(mod.folderName)) mod.folderName = mod.name;
             }
 
             Mod firstSelectedMod = config.mods.FirstOrDefault(m => m != null && m.selected);
@@ -433,30 +432,56 @@ namespace ThunderRoad.Mods
 
                 if (mod.isMod && !mod.scriptBridges.IsNullOrEmpty())
                 {
+                    ScriptBridge[] validBridges = mod.scriptBridges.Where(sb => sb != null).ToArray();
+                    if (validBridges.Length == 0) continue;
+
                     Debug.Log($"[Mods] Building mod assemblies to destination: {AssetBundleBuilder.assembliesLocalPath}");
                     ConcurrentBag<ScriptBridge.BuildResult> results = new();
                     ScriptBridge.BuildTarget buildTarget = Common.IsAndroidPlatform ? ScriptBridge.BuildTarget.Android : ScriptBridge.BuildTarget.Windows;
-                    
+
+                    int totalValid = validBridges.Length;
                     string buildPath = mod.GetAssemblyStagingPath(buildTarget);
-                    Task buildDllsTask = Task.Run(() =>
+
+                    try
                     {
-                        foreach (ScriptBridge scriptBridge in mod.scriptBridges)
-                            scriptBridge.BuildDlls(buildPath, buildTarget, result => results.Add(result));
-                    });
-                    
-                    buildDllsTask.Wait();
-                    int lastCount = -1;
-                    int totalCount = mod.scriptBridges.Count;
-                    while (results.Count < mod.scriptBridges.Count)
-                    {
-                        if (results.Count != lastCount)
+                        Task buildDllsTask = Task.Run(() =>
                         {
-                            lastCount = results.Count;
-                            EditorUtility.DisplayProgressBar("Build Assemblies", $"Waiting for assemblies to finish building... {lastCount}/{totalCount} built.", (float)lastCount / totalCount);
+                            foreach (ScriptBridge scriptBridge in validBridges)
+                            {
+                                try
+                                {
+                                    scriptBridge.BuildDlls(buildPath, buildTarget, result => results.Add(result));
+                                }
+                                catch (System.Exception ex)
+                                {
+                                    Debug.LogException(ex);
+                                    results.Add(ScriptBridge.BuildResult.Exception);
+                                }
+                            }
+                        });
+
+                        buildDllsTask.Wait();
+                        int lastCount = -1;
+
+                        while (results.Count < totalValid)
+                        {
+                            if (results.Count != lastCount)
+                            {
+                                lastCount = results.Count;
+                                if (EditorUtility.DisplayCancelableProgressBar("Build Assemblies", $"Waiting for assemblies to finish building... {lastCount}/{totalValid} built.", (float)lastCount / totalValid))
+                                {
+                                    Debug.LogWarning("[Mods] Assembly build cancelled by user.");
+                                    return;
+                                }
+                            }
+                            System.Threading.Thread.Sleep(50);
                         }
                     }
-                    
-                    EditorUtility.ClearProgressBar();
+                    finally
+                    {
+                        EditorUtility.ClearProgressBar();
+                    }
+
                     if (results.Contains(ScriptBridge.BuildResult.Exception) || results.Contains(ScriptBridge.BuildResult.Failure))
                     {
                         Debug.LogError("[Mods] Assembly build failed, aborting asset build, check the console for more information.");

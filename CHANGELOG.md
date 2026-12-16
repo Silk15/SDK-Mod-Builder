@@ -1,3 +1,2 @@
-- [Fix] ModBuilderWindow now uses Common.IsAndroidPlatform
-
-- [New] Add an option to globally pause all ProjectLink objects, stopping them from syncing .cs files
+- [Fix] ScriptBridge building getting stuck loading if any reference is null
+- [Fix] OnValidate now clears and checks all missing references in various collections

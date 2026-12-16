@@ -62,31 +62,31 @@ namespace ThunderRoad.Mods
                     {
                         if (addressableAssetGroup.name.ToLower().Contains(mod.modName.ToLower()) || mod.modName.ToLower().Contains(addressableAssetGroup.name.ToLower().SplitAndTakeFirst("_")))
                         {
-                            if (ModsConfig.Instance.mods.All(m => !m.addressableAssetGroups.Contains(addressableAssetGroup))) 
+                            if (ModsConfig.Instance.mods.All(m => !m.addressableAssetGroups.Contains(addressableAssetGroup)))
                                 mod.addressableAssetGroups.Add(addressableAssetGroup);
                         }
                     }
-                    
+
                     AddressablesGroupsWindow.TryRefresh();
                 }
 
-                if (GUILayout.Button(new GUIContent("Get Mod Jsons", "Looks through every Json and finds ones belonging to this mod asset. Useful for quickly assigning everything you need. This is also automatically checked."), EditorStyles.toolbarButton)) 
+                if (GUILayout.Button(new GUIContent("Get Mod Jsons", "Looks through every Json and finds ones belonging to this mod asset. Useful for quickly assigning everything you need. This is also automatically checked."), EditorStyles.toolbarButton))
                     mod.GetModJsons();
 
                 if (GUILayout.Button(new GUIContent("Open Json Folder", "Opens the folder all of your mod's Jsons are saved to, optionally letting you create it."), EditorStyles.toolbarButton))
                     mod.OpenCatalogFolder();
-                
+
                 if (GUILayout.Button(new GUIContent("Update Manifest", "Refreshes the saved manifest in your mod's Json folder."), EditorStyles.toolbarButton))
                     mod.CreateModCatalogFolder();
-                
+
                 if (GUILayout.Button(new GUIContent("Rename Folder", "Allows you to rename your mod folder, changing the built folder name and Json folder."), EditorStyles.toolbarButton))
                     mod.RenameFolder();
-                
+
                 if (GUILayout.Button(new GUIContent("Check Labels", "Validates all the linked addressable group's assets. If anything is missing both High and Low it will be flagged."), EditorStyles.toolbarButton))
                     mod.CheckLabels();
             }
         }
-        
+
         public void DrawMod(Mod mod)
         {
             using (new EditorGUILayout.VerticalScope("helpbox"))
@@ -196,13 +196,13 @@ namespace ThunderRoad.Mods
                         EditorGUILayout.LabelField("Description", GUILayout.MaxWidth(EditorGUIUtility.labelWidth));
                         mod.modDescription = EditorGUILayout.TextArea(mod.modDescription);
                     }
-                    
+
                     mod.modVersion = EditorGUILayout.TextField("Version", mod.modVersion);
                     mod.modThumbnail = EditorGUILayout.TextField("Thumbnail", mod.modThumbnail);
                 }
             }
         }
-        
+
         public void DrawProjectLinks(Mod mod)
         {
             using (new EditorGUILayout.VerticalScope("helpbox"))
@@ -227,7 +227,7 @@ namespace ThunderRoad.Mods
                                 });
                         }
                         menu.AddSeparator("");
-                        
+
                         foreach (string scriptBridgeGuid in AssetDatabase.FindAssets($"t:{typeof(ScriptBridge).Name}"))
                         {
                             string scriptSyncerPath = AssetDatabase.GUIDToAssetPath(scriptBridgeGuid);
@@ -239,7 +239,7 @@ namespace ThunderRoad.Mods
                                     AssetDatabase.SaveAssets();
                                 });
                         }
-                        
+
                         menu.ShowAsContext();
                     }
                 }
@@ -257,25 +257,31 @@ namespace ThunderRoad.Mods
                         using (new EditorGUILayout.HorizontalScope())
                         {
                             GUILayout.Space(15f);
-                            foreach (ProjectLink projectLink in mod.projectLinks)
-                                using (new EditorGUILayout.VerticalScope("helpbox"))
+                            using (new EditorGUILayout.VerticalScope())
+                            {
+                                foreach (ProjectLink projectLink in mod.projectLinks)
                                 {
-                                    using (new EditorGUILayout.HorizontalScope())
+                                    if (projectLink == null) continue;
+                                    using (new EditorGUILayout.VerticalScope("helpbox"))
                                     {
-                                        EditorGUILayout.LabelField(projectLink.name, EditorStyles.boldLabel);
-                                        GUILayout.FlexibleSpace();
+                                        using (new EditorGUILayout.HorizontalScope())
+                                        {
+                                            EditorGUILayout.LabelField(projectLink.name, EditorStyles.boldLabel);
+                                            GUILayout.FlexibleSpace();
 
-                                        if (GUILayout.Button("Select", GUILayout.ExpandWidth(true), GUILayout.MaxWidth(80f)))
-                                            Selection.activeObject = projectLink;
-                                    }
+                                            if (GUILayout.Button("Select", GUILayout.ExpandWidth(true), GUILayout.MaxWidth(80f)))
+                                                Selection.activeObject = projectLink;
+                                        }
 
-                                    using (new EditorGUILayout.HorizontalScope())
-                                    {
-                                        using (new EditorGUI.DisabledScope(true))
-                                            EditorGUILayout.TextField(projectLink.csProjPath, GUILayout.ExpandWidth(true));
-                                        projectLink.linkState = (ProjectLink.LinkState)EditorGUILayout.EnumPopup(projectLink.linkState, GUILayout.MaxWidth(80f));
+                                        using (new EditorGUILayout.HorizontalScope())
+                                        {
+                                            using (new EditorGUI.DisabledScope(true))
+                                                EditorGUILayout.TextField(projectLink.csProjPath, GUILayout.ExpandWidth(true));
+                                            projectLink.linkState = (ProjectLink.LinkState)EditorGUILayout.EnumPopup(projectLink.linkState, GUILayout.MaxWidth(80f));
+                                        }
                                     }
                                 }
+                            }
                         }
                     }
 
@@ -289,24 +295,30 @@ namespace ThunderRoad.Mods
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         GUILayout.Space(15f);
-                        foreach (ScriptBridge scriptBridge in mod.scriptBridges)
-                            using (new EditorGUILayout.VerticalScope("helpbox"))
+                        using (new EditorGUILayout.VerticalScope())
+                        {
+                            foreach (ScriptBridge scriptBridge in mod.scriptBridges)
                             {
-                                using (new EditorGUILayout.HorizontalScope())
+                                if (scriptBridge == null) continue;
+                                using (new EditorGUILayout.VerticalScope("helpbox"))
                                 {
-                                    EditorGUILayout.LabelField(scriptBridge.name, EditorStyles.boldLabel);
-                                    GUILayout.FlexibleSpace();
+                                    using (new EditorGUILayout.HorizontalScope())
+                                    {
+                                        EditorGUILayout.LabelField(scriptBridge.name, EditorStyles.boldLabel);
+                                        GUILayout.FlexibleSpace();
 
-                                    if (GUILayout.Button("Select", GUILayout.ExpandWidth(true), GUILayout.MaxWidth(80f)))
-                                        Selection.activeObject = scriptBridge;
-                                }
-                                
-                                using (new EditorGUILayout.HorizontalScope())
-                                {
-                                    using (new EditorGUI.DisabledScope(true))
-                                        EditorGUILayout.TextField(scriptBridge.csProjPath, GUILayout.ExpandWidth(true));
+                                        if (GUILayout.Button("Select", GUILayout.ExpandWidth(true), GUILayout.MaxWidth(80f)))
+                                            Selection.activeObject = scriptBridge;
+                                    }
+
+                                    using (new EditorGUILayout.HorizontalScope())
+                                    {
+                                        using (new EditorGUI.DisabledScope(true))
+                                            EditorGUILayout.TextField(scriptBridge.csProjPath, GUILayout.ExpandWidth(true));
+                                    }
                                 }
                             }
+                        }
                     }
                 }
             }

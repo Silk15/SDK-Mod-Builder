@@ -51,20 +51,30 @@ namespace ThunderRoad.Mods
         public new void OnValidate()
         {
             isDefault = name == "Default";
-            if (addressableAssetGroups == null)
-                addressableAssetGroups = new();
+            if (catalogs == null) catalogs = new();
 
-            if (catalogs == null)
-                catalogs = new();
-
-            if (projectLinks == null)
-                projectLinks = new();
-
-            for (int i = 0; i < projectLinks.Count; i++)
-                projectLinks[i].connectedMod = this;
+            if (projectLinks == null) projectLinks = new();
+            ClearMissingReferences(ref projectLinks, "project link");
             
-            for (int i = addressableAssetGroups.Count - 1; i >= 0; i--)
-                if (addressableAssetGroups[i] == null) addressableAssetGroups.RemoveAt(i);
+            if (scriptBridges == null) scriptBridges = new();
+            ClearMissingReferences(ref scriptBridges, "script bridge");
+            
+            
+            if (addressableAssetGroups == null) addressableAssetGroups = new();
+            ClearMissingReferences(ref addressableAssetGroups, "addressable asset group");
+        }
+
+        public void ClearMissingReferences<T>(ref List<T>  list, string display)
+        {
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                T item = list[i];
+                if (item == null)
+                {
+                    Debug.LogWarning($"[Mod][{name}] Removed missing {display} at index {i}!");
+                    list.RemoveAt(i);
+                }
+            }
         }
 
         public void GetModJsons()
