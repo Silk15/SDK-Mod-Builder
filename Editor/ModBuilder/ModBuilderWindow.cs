@@ -100,7 +100,6 @@ namespace ThunderRoad.Mods
                 
                 hidePrivateMods = EditorGUILayout.ToggleLeft(new GUIContent("Hide Private Mods", "Allows you to mark mods as private/WIP."), hidePrivateMods, GUILayout.MinWidth(10));
                 EditorPrefs.SetBool("TRAB.HidePrivateMods", hidePrivateMods);
-                
                 search = searchField.OnToolbarGUI(search);
             }
         }
@@ -269,7 +268,6 @@ namespace ThunderRoad.Mods
                 using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
                 {
                     GUILayout.Label("Building", EditorStyles.boldLabel);
-
                     if (GUILayout.Button("Build Selected Bundles"))
                     {
                         if (checkBeforeBuilding)
@@ -292,14 +290,26 @@ namespace ThunderRoad.Mods
                     clearCache = EditorGUILayout.ToggleLeft("Clear Build Cache", clearCache);
                     EditorPrefs.SetBool("TRAB.ClearCache", clearCache);
                 }
+                
+                using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
+                {
+                    GUILayout.Label("Scripts", EditorStyles.boldLabel);
+                    if (GUILayout.Button("Refresh Links"))
+                    {
+                        foreach (ProjectLink projectLink in ProjectLink.GetAllLinks())
+                            projectLink.ForceSync();
+                    }
+                    
+                    GUILayout.Space(5f);
+                    ProjectLinkPause.Paused = GUILayout.Toggle(ProjectLinkPause.Paused, new GUIContent("Pause Script Syncing", "Temporarily stops ProjectLink file watching & script recompilation."), EditorStyles.toggle);
+                }
 
                 using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
                 {
                     GUILayout.Label("Set Platform", EditorStyles.boldLabel);
-
                     if (GUILayout.Button("Windows")) SDKTools.SetWindowsQualityAndPlatform();
                     if (GUILayout.Button("Android")) SDKTools.SetAndroidQualityAndPlatform();
-
+                    GUILayout.Space(1f);
                 }
 
                 using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
@@ -336,6 +346,8 @@ namespace ThunderRoad.Mods
                             EditorUtility.SetDirty(config);
                             EditorUtility.SetDirty(AddressableAssetSettingsDefaultObject.Settings);
                         }
+                        
+                        GUILayout.Space(1f);
                     }
                 }
             }
@@ -423,12 +435,13 @@ namespace ThunderRoad.Mods
                 {
                     Debug.Log($"[Mods] Building mod assemblies to destination: {AssetBundleBuilder.assembliesLocalPath}");
                     ConcurrentBag<ScriptBridge.BuildResult> results = new();
-                    QualityLevel qualityLevel = Common.GetQualityLevel();
-                    string buildPath = mod.GetAssemblyStagingPath(qualityLevel);
+                    ScriptBridge.BuildTarget buildTarget = Common.IsAndroidPlatform ? ScriptBridge.BuildTarget.Android : ScriptBridge.BuildTarget.Windows;
+                    
+                    string buildPath = mod.GetAssemblyStagingPath(buildTarget);
                     Task buildDllsTask = Task.Run(() =>
                     {
                         foreach (ScriptBridge scriptBridge in mod.scriptBridges)
-                            scriptBridge.BuildDlls(buildPath, qualityLevel, result => results.Add(result));
+                            scriptBridge.BuildDlls(buildPath, buildTarget, result => results.Add(result));
                     });
                     
                     buildDllsTask.Wait();
@@ -442,6 +455,7 @@ namespace ThunderRoad.Mods
                             EditorUtility.DisplayProgressBar("Build Assemblies", $"Waiting for assemblies to finish building... {lastCount}/{totalCount} built.", (float)lastCount / totalCount);
                         }
                     }
+                    
                     EditorUtility.ClearProgressBar();
                     if (results.Contains(ScriptBridge.BuildResult.Exception) || results.Contains(ScriptBridge.BuildResult.Failure))
                     {
@@ -477,7 +491,7 @@ namespace ThunderRoad.Mods
         {
             string catalogFullPath = Path.Combine(Directory.GetCurrentDirectory(), ThunderRoadSettings.current.catalogsEditorPath, "Mods", assetBundleGroup.folderName);
 
-            var exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);
+            string exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);
             string destinationDir = Path.Combine(exeDirectory, $"{Path.GetFileNameWithoutExtension(AssetBundleBuilderGUI.gameExePath)}_Data/StreamingAssets/Mods", assetBundleGroup.folderName);
 
             if (!Directory.Exists(destinationDir))
@@ -502,7 +516,7 @@ namespace ThunderRoad.Mods
             string catalogFullPath = Path.Combine(Directory.GetCurrentDirectory(), ThunderRoadSettings.current.catalogsEditorPath, "Mods", assetBundleGroup.folderName);
             string jsonDbPath = AssetBundleBuilderGUI.ZipCatalogFiles(catalogFullPath, assetBundleGroup.folderName);
 
-            var exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);
+            string exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);
             string destinationDir = Path.Combine(exeDirectory, $"{Path.GetFileNameWithoutExtension(AssetBundleBuilderGUI.gameExePath)}_Data/StreamingAssets/Mods", assetBundleGroup.folderName);
 
             if (!Directory.Exists(destinationDir))

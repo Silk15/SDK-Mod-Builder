@@ -78,6 +78,17 @@ namespace ThunderRoad.Mods
                 return $@"{folderPath}";
             }
         }
+        
+        public static List<ProjectLink> GetAllLinks()
+        {
+            List<ProjectLink> links = new();
+            foreach (string guid in AssetDatabase.FindAssets($"t:ProjectLink"))
+            {
+                if (AssetDatabase.LoadAssetAtPath<ProjectLink>(AssetDatabase.GUIDToAssetPath(guid)) is ProjectLink link)
+                    links.Add(link);
+            }
+            return links;
+        }
 
         [Group("CsProj/Path")]
         [Button("Select CsProj")]
@@ -135,23 +146,38 @@ namespace ThunderRoad.Mods
             Debug.Log($"{(connectedMod != null ? $"[{connectedMod.modName}][ProjectLink {name}]" : $"[ProjectLink {name}]")} Updated after recompilation to {state}! ({current} -> {csFiles.Count}) file{(csFiles.Count == 1 ? "" : "s")} linked.");
         }
 
-        private void FileCreated(object sender, FileSystemEventArgs e)
+        public void SetWatchersEnabled(bool enabled)
         {
+            if (folderWatcher != null) 
+                folderWatcher.EnableRaisingEvents = enabled;
+        }
+
+        private void FileCreated(object sender, FileSystemEventArgs e) => RequestSync(true);
+        private void FileChanged(object sender, FileSystemEventArgs e) => RequestSync(false);
+        private void FileRenamed(object sender, RenamedEventArgs e)    => RequestSync(true);
+        private void FileDeleted(object sender, FileSystemEventArgs e) => RequestSync(true);
+
+        private void RequestSync(bool collectFirst)
+        {
+            if (ProjectLinkPause.Paused) return;
+
+            if (collectFirst) CollectAllCsFiles(CsProjFolder);
+            ForceSync();
+        }
+
+        public void ForceSync()
+        {
+            if (ProjectLinkPause.Paused) return;
             CollectAllCsFiles(CsProjFolder);
             SyncAllFiles();
         }
-
-        private void FileChanged(object sender, FileSystemEventArgs e) => SyncAllFiles();
-
-        private void FileRenamed(object sender, RenamedEventArgs e) => SyncAllFiles();
         
-        private void FileDeleted(object sender, FileSystemEventArgs e) => SyncAllFiles();
-
         private (string assemblyName, string rootNamespace) GetAssemblyInfo()
         {
             if (!File.Exists(csProjPath)) return (null, null);
             XDocument xmlDoc = XDocument.Load(csProjPath);
             XNamespace ns = xmlDoc.Root.GetDefaultNamespace();
+            
             string assemblyName = xmlDoc.Root.Element(ns + "PropertyGroup")?.Element(ns + "AssemblyName")?.Value;
             string rootNamespace = xmlDoc.Root.Element(ns + "PropertyGroup")?.Element(ns + "RootNamespace")?.Value;
             return (assemblyName, rootNamespace);
@@ -184,10 +210,12 @@ namespace ThunderRoad.Mods
                     case ImportRequirement.Delete:
                         csFiles.RemoveAt(i);
                         break;
+                    
                     case ImportRequirement.Import:
                         string filePath = csFile.InternalPath.Substring(csFile.InternalPath.IndexOf("Assets"));
                         AssetDatabase.ImportAsset(filePath);
                         break;
+                    
                     case ImportRequirement.None:
                         break;
                 }
@@ -215,10 +243,16 @@ namespace ThunderRoad.Mods
             AssetDatabase.Refresh();
         }
 
-        private void CollectAllCsFiles(string pathRoot)
+        public void CollectAllCsFiles(string pathRoot)
         {
             string assetFolder = Path.GetDirectoryName(Path.Combine(Path.GetDirectoryName(Application.dataPath), AssetDatabase.GetAssetPath(this)));
             csFiles = new List<CsFile>();
+            if (!Directory.Exists(pathRoot))
+            {
+                Debug.LogWarning($"[Mods] Couldn't find directory: {pathRoot}");
+                return;
+            }
+            
             string[] filePaths = Directory.GetFiles($@"{pathRoot}", "*.cs", SearchOption.AllDirectories);
             foreach (string filePath in filePaths)
             {
@@ -254,8 +288,9 @@ namespace ThunderRoad.Mods
         [DidReloadScripts]
         public static void AfterPostProcess()
         {
-            RunOnAllProjectLinks(scriptSyncer => scriptSyncer.UpdateSubscriptionState(scriptSyncer.linkState, true));
-            
+            if (!ProjectLinkPause.Paused)
+                RunOnAllProjectLinks(s => s.UpdateSubscriptionState(s.linkState, true));
+
             #pragma warning disable UDR0001
             AssemblyReloadEvents.beforeAssemblyReload += BeforeAssemblyReload;
             #pragma warning restore UDR0001

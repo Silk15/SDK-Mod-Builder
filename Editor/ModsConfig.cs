@@ -69,7 +69,6 @@ namespace ThunderRoad.Mods
             if (!confirm) return;
 
             List<string> modsConverted = new();
-            
             string[] bundleGUIDs = AssetDatabase.FindAssets("t:AssetBundleGroup");
             foreach (string guid in bundleGUIDs)
             {
