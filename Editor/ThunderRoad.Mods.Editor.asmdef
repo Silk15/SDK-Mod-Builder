@@ -11,7 +11,9 @@
         "GUID:b9d9b63c25b549b418c0cc6c137dbdb2",
         "GUID:e02ffc5370a8b774b963ab81c0b8ef59"
     ],
-    "includePlatforms": [],
+    "includePlatforms": [
+        "Editor"
+    ],
     "excludePlatforms": [],
     "allowUnsafeCode": false,
     "overrideReferences": false,
