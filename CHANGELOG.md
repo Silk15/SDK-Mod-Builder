@@ -1,2 +1,1 @@
-- [Fix] ScriptBridge building getting stuck loading if any reference is null
-- [Fix] OnValidate now clears and checks all missing references in various collections
+- [Fix] Make asmdef editor-only
