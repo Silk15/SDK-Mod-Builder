@@ -58,8 +58,11 @@ namespace ThunderRoad.Mods
                 if (GUILayout.Button("Update Addressables", EditorStyles.toolbarButton))
                 {
                     mod.addressableAssetGroups.Clear();
-                    foreach (AddressableAssetGroup addressableAssetGroup in AddressableAssetSettingsDefaultObject.Settings.groups)
+                    foreach (string id in AssetDatabase.FindAssets("t:AddressableAssetGroup"))
                     {
+                        string path = AssetDatabase.GUIDToAssetPath(id);
+                        AddressableAssetGroup addressableAssetGroup = AssetDatabase.LoadAssetAtPath<AddressableAssetGroup>(path);
+                        if (addressableAssetGroup == null) continue;
                         if (addressableAssetGroup.name.ToLower().Contains(mod.modName.ToLower()) || mod.modName.ToLower().Contains(addressableAssetGroup.name.ToLower().SplitAndTakeFirst("_")))
                         {
                             if (ModsConfig.Instance.mods.All(m => !m.addressableAssetGroups.Contains(addressableAssetGroup)))
@@ -79,7 +82,7 @@ namespace ThunderRoad.Mods
                 if (GUILayout.Button(new GUIContent("Update Manifest", "Refreshes the saved manifest in your mod's Json folder."), EditorStyles.toolbarButton))
                     mod.CreateModCatalogFolder();
 
-                if (GUILayout.Button(new GUIContent("Rename Folder", "Allows you to rename your mod folder, changing the built folder name and Json folder."), EditorStyles.toolbarButton))
+                if (GUILayout.Button(new GUIContent("Rename", "Allows you to rename your mod, changing the built folder name and Json folder."), EditorStyles.toolbarButton))
                     mod.RenameFolder();
 
                 if (GUILayout.Button(new GUIContent("Check Labels", "Validates all the linked addressable group's assets. If anything is missing both High and Low it will be flagged."), EditorStyles.toolbarButton))

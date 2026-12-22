@@ -43,55 +43,64 @@ namespace ThunderRoad.Mods
             };
 
             int idCounter = 1;
+            if (config.pinnedMod != null)
+                MakeMod(config.pinnedMod, root, ref idCounter);
+
             foreach (Mod mod in config.mods)
             {
-                if (mod.isPrivateMod) continue;
-                AddressableTreeViewItem modCategory = new()
-                {
-                    id = idCounter++,
-                    depth = 0,
-                    displayName = mod.name,
-                    isInteractable = true
-                };
-                
-                modEntries[modCategory.id] = mod;
-                root.AddChild(modCategory);
-                foreach (AddressableAssetGroup addressableAssetGroup in mod.addressableAssetGroups)
-                {
-                    if (addressableAssetGroup == null) continue;
-                    AddressableTreeViewItem groupItem = new()
-                    {
-                        id = idCounter++,
-                        depth = 1,
-                        displayName = addressableAssetGroup.name,
-                        isInteractable = !config.readonlyGroups.Contains(addressableAssetGroup)
-                    };
-
-                    modCategory.AddChild(groupItem);
-                    foreach (AddressableAssetEntry addressableAssetEntry in addressableAssetGroup.entries)
-                    {
-                        if (addressableAssetEntry == null) continue;
-                        if (!string.IsNullOrEmpty(searchString) && !addressableAssetEntry.address.Contains(searchString, StringComparison.OrdinalIgnoreCase)) continue;
-                        AddressableTreeViewItem entryItem = new()
-                        {
-                            id = idCounter++,
-                            depth = 2,
-                            displayName = addressableAssetEntry.address,
-                            isInteractable = !config.readonlyGroups.Contains(addressableAssetGroup)
-                        };
-
-                        Texture2D cachedIcon = AssetDatabase.GetCachedIcon(addressableAssetEntry.AssetPath) as Texture2D;
-                        if (cachedIcon != null) entryItem.icon = cachedIcon;
-                        groupItem.AddChild(entryItem);
-
-                        entries[entryItem.id] = addressableAssetEntry;
-                        if (config.drawSubAssets) DrawChildren(addressableAssetEntry, addressableAssetEntry.MainAsset, entryItem, ref idCounter);
-                    }
-                }
+                if (mod != null && mod != config.pinnedMod)
+                    MakeMod(mod, root, ref idCounter);
             }
 
             SetupDepthsFromParentsAndChildren(root);
             return root;
+        }
+
+        public void MakeMod(Mod mod, AddressableTreeViewItem root, ref int idCounter)
+        {
+            if (mod.isPrivateMod) return;
+            AddressableTreeViewItem modCategory = new()
+            {
+                id = idCounter++,
+                depth = 0,
+                displayName = mod.name,
+                isInteractable = true
+            };
+
+            modEntries[modCategory.id] = mod;
+            root.AddChild(modCategory);
+            foreach (AddressableAssetGroup addressableAssetGroup in mod.addressableAssetGroups)
+            {
+                if (addressableAssetGroup == null) continue;
+                AddressableTreeViewItem groupItem = new()
+                {
+                    id = idCounter++,
+                    depth = 1,
+                    displayName = addressableAssetGroup.name,
+                    isInteractable = !config.readonlyGroups.Contains(addressableAssetGroup)
+                };
+
+                modCategory.AddChild(groupItem);
+                foreach (AddressableAssetEntry addressableAssetEntry in addressableAssetGroup.entries)
+                {
+                    if (addressableAssetEntry == null) continue;
+                    if (!string.IsNullOrEmpty(searchString) && !addressableAssetEntry.address.Contains(searchString, StringComparison.OrdinalIgnoreCase)) continue;
+                    AddressableTreeViewItem entryItem = new()
+                    {
+                        id = idCounter++,
+                        depth = 2,
+                        displayName = addressableAssetEntry.address,
+                        isInteractable = !config.readonlyGroups.Contains(addressableAssetGroup)
+                    };
+
+                    Texture2D cachedIcon = AssetDatabase.GetCachedIcon(addressableAssetEntry.AssetPath) as Texture2D;
+                    if (cachedIcon != null) entryItem.icon = cachedIcon;
+                    groupItem.AddChild(entryItem);
+
+                    entries[entryItem.id] = addressableAssetEntry;
+                    if (config.drawSubAssets) DrawChildren(addressableAssetEntry, addressableAssetEntry.MainAsset, entryItem, ref idCounter);
+                }
+            }
         }
 
         public void DrawChildren(AddressableAssetEntry addressableAsset, Object mainAsset, AddressableTreeViewItem parent, ref int idCounter)
@@ -164,8 +173,7 @@ namespace ThunderRoad.Mods
                         }
 
                         if (entries.TryGetValue(args.item.id, out AddressableAssetEntry entry) && entry != null)
-                            if (entry.labels.Count == 0 && config.warnIfNoLabels)
-                                GUI.color = config.noLabelsColor;
+                            if (entry.labels.Count == 0 && config.warnIfNoLabels) GUI.color = config.noLabelsColor;
                     }
 
                     using (new TriGuiHelper.GuiColorScope(Color.white))
@@ -207,8 +215,7 @@ namespace ThunderRoad.Mods
                                 DrawLabel(cellRect, entry);
 
                             if (args.item.parent.depth == 2 && entries.TryGetValue(args.item.parent.id, out entry) && entry != null)
-                                using (new EditorGUI.DisabledGroupScope(true))
-                                    DrawLabel(cellRect, entry, true);
+                                using (new EditorGUI.DisabledGroupScope(true)) DrawLabel(cellRect, entry, true);
                         }
 
                         else if (columnIndex == 2 && args.item.depth == 0 && config.colorBackgrounds) DrawColor(cellRect, mod);
@@ -437,36 +444,54 @@ namespace ThunderRoad.Mods
 
         protected override void RenameEnded(RenameEndedArgs args)
         {
-            if (!args.acceptedRename || string.IsNullOrWhiteSpace(args.newName)) return;
-            AddressableTreeViewItem item = FindItem(args.itemID, rootItem) as AddressableTreeViewItem;
+            if (!args.acceptedRename || string.IsNullOrWhiteSpace(args.newName))
+                return;
+
+            if (FindItem(args.itemID, rootItem) is not AddressableTreeViewItem item)
+                return;
+
+            string trimmedName = args.newName.Trim();
             if (item.depth == 0)
             {
-                Mod mod = config.GetMod(args.originalName);
-                if (mod != null) AssetDatabase.RenameAsset(AssetDatabase.GetAssetPath(mod), args.newName);
-                
-                Undo.RecordObject(config, "rename");
-                EditorUtility.SetDirty(config);
+                Mod mod = config != null ? config.GetMod(args.originalName) : null;
+                if (mod is Object modAsset)
+                {
+                    string path = AssetDatabase.GetAssetPath(modAsset);
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        Undo.RecordObject(modAsset, "Rename Mod");
+                        AssetDatabase.RenameAsset(path, trimmedName);
+                        EditorUtility.SetDirty(modAsset);
+                    }
+                }
+
+                if (config != null)
+                {
+                    Undo.RecordObject(config, "Rename Mod in Config");
+                    EditorUtility.SetDirty(config);
+                }
             }
             else if (item.depth == 1)
             {
                 AddressableAssetGroup group = GetGroupFromItem(item);
-                if (group != null)
+                if (group != null && group.Name != trimmedName)
                 {
-                    AssetDatabase.RenameAsset(AssetDatabase.GetAssetPath(group), args.newName);
-                    Undo.RecordObject(group, "rename");
+                    Undo.RecordObject(group, "Rename Addressable Group");
+                    group.Name = trimmedName;
+                    group.SetDirty(AddressableAssetSettings.ModificationEvent.GroupRenamed, group, true, true);
                     EditorUtility.SetDirty(group);
                 }
             }
-            else if (item.depth == 2)
+            else if (item.depth == 2 && item.parent is AddressableTreeViewItem parentItem)
             {
-                AddressableAssetGroup group = GetGroupFromItem(item.parent);
+                AddressableAssetGroup group = GetGroupFromItem(parentItem);
                 if (group != null)
                 {
                     AddressableAssetEntry entry = group.entries.FirstOrDefault(e => e.address == args.originalName);
-                    if (entry != null)
+                    if (entry != null && entry.address != trimmedName)
                     {
-                        entry.SetAddress(args.newName);
-                        Undo.RecordObject(group, "rename");
+                        Undo.RecordObject(group, "Rename Addressable Entry");
+                        entry.SetAddress(trimmedName);
                         EditorUtility.SetDirty(group);
                     }
                 }

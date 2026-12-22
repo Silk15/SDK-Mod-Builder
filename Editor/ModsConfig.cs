@@ -27,6 +27,7 @@ namespace ThunderRoad.Mods
         [GroupNext("Mods")]
         [SerializeReference]
         public List<Mod> mods = new();
+        public Mod pinnedMod;
 
         [SerializeReference]
         public List<SubAssetReference> subAssetReferences = new();

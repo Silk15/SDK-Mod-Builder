@@ -48,6 +48,14 @@ namespace ThunderRoad.Mods
             }
         }
 
+        public new void RenameFolder()
+        {
+            base.RenameFolder();
+            modName = folderName;
+            EditorUtility.SetDirty(this);
+            AssetDatabase.SaveAssets();
+        }
+
         public new void OnValidate()
         {
             isDefault = name == "Default";
