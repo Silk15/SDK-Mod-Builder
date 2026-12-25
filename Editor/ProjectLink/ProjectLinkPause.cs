@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace ThunderRoad.Mods
+namespace ThunderRoad.Mods.Editor
 {
     public static class ProjectLinkPause
     {

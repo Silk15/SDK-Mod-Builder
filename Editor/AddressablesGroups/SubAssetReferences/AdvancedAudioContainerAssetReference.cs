@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace ThunderRoad.Mods
+namespace ThunderRoad.Mods.Editor
 {
     [Serializable]
     public class AdvancedAudioContainerAssetReference : SubAssetReference

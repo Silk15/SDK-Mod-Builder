@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEditor.Callbacks;
 using UnityEngine;
 
-namespace ThunderRoad.Mods
+namespace ThunderRoad.Mods.Editor
 {
     [CreateAssetMenu(menuName = "ThunderRoad/Mods/Project Link")]
     [DeclareFoldoutGroup("CsProj")]

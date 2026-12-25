@@ -1,6 +1,6 @@
 using UnityEditor.IMGUI.Controls;
 
-namespace ThunderRoad.Mods
+namespace ThunderRoad.Mods.Editor
 {
     public class AddressableTreeViewItem : TreeViewItem
     {

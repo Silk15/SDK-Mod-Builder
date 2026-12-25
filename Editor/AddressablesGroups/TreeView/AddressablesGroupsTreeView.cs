@@ -11,7 +11,7 @@ using UnityEngine;
 
 using Object = UnityEngine.Object;
 
-namespace ThunderRoad.Mods
+namespace ThunderRoad.Mods.Editor
 {
     public class AddressablesGroupsTreeView : TreeView
     {

@@ -6,7 +6,7 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 
-namespace ThunderRoad.Mods
+namespace ThunderRoad.Mods.Editor
 {
     [CustomEditor(typeof(Mod), isFallback = false)]
     public class ModEditor : UnityEditor.Editor

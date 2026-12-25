@@ -14,7 +14,7 @@ using UnityEngine.SceneManagement;
 
 using Debug = UnityEngine.Debug;
 
-namespace ThunderRoad.Mods
+namespace ThunderRoad.Mods.Editor
 {
     public class ModBuilderWindow : EditorWindow
     {
