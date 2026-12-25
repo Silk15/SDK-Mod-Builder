@@ -3,7 +3,7 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 
-namespace ThunderRoad.Mods.Editor
+namespace ThunderRoad.Mods
 {
     public class AddressablesGroupsWindow : EditorWindow
     {

@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEngine;
 
-namespace ThunderRoad.Mods.Editor
+namespace ThunderRoad.Mods
 {
     [DeclareFoldoutGroup("Mods")]
     [DeclareFoldoutGroup("Customisation")]

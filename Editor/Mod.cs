@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace ThunderRoad.Mods.Editor
+namespace ThunderRoad.Mods
 {
     [CreateAssetMenu(fileName = "New Mod", menuName = "ThunderRoad/Mods/Mod")]
     public class Mod : AssetBundleGroup 

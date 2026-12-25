@@ -6,7 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace ThunderRoad.Mods.Editor
+namespace ThunderRoad.Mods
 {
     [Serializable]
     public class ManikinWardrobeDataAssetReference : SubAssetReference

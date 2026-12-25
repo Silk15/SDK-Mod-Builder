@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using TriInspector;
 
-namespace ThunderRoad.Mods.Editor
+namespace ThunderRoad.Mods
 {
     [Serializable]
     [AutoLabelWidth]
