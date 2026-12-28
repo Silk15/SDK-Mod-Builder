@@ -11,10 +11,17 @@ namespace ThunderRoad.Mods
     [CustomEditor(typeof(Mod), isFallback = false)]
     public class ModEditor : UnityEditor.Editor
     {
+        private bool checkedCatalogs;
+
         public override void OnInspectorGUI()
         {
             Mod mod = (Mod)target;
-            if (mod.zipCatalogFiles && mod.catalogs.Count == 0 && Catalog.IsJsonLoaded()) mod.GetModJsons();
+            if (!checkedCatalogs && mod.zipCatalogFiles && (mod.catalogs == null || mod.catalogs.Count == 0) && Catalog.IsJsonLoaded())
+            {
+                checkedCatalogs = true;
+                mod.GetModJsons();
+            }
+
             DrawToolbar(mod);
 
             GUI.backgroundColor = mod.Color;
@@ -27,25 +34,40 @@ namespace ThunderRoad.Mods
             GUI.backgroundColor = Color.white;
         }
 
-        public void OnEnable() => finishedDefaultHeaderGUI += FinishedDefaultHeaderGUI;
+        public void OnEnable()
+        {
+            checkedCatalogs = false;
+            finishedDefaultHeaderGUI += FinishedDefaultHeaderGUI;
+        }
 
-        public void OnDestroy() => finishedDefaultHeaderGUI -= FinishedDefaultHeaderGUI;
+        public void OnDisable() => finishedDefaultHeaderGUI -= FinishedDefaultHeaderGUI;
 
         private void FinishedDefaultHeaderGUI(UnityEditor.Editor obj)
         {
             if (obj is ModEditor modEditor && modEditor == this)
             {
+                Mod mod = modEditor.target as Mod;
+                if (mod == null) return;
+
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    Mod mod = modEditor.target as Mod;
                     mod.SetPrivate(EditorGUILayout.ToggleLeft("Private", mod.isPrivateMod));
                     GUILayout.FlexibleSpace();
+                    int groupCount = mod.addressableAssetGroups != null ? mod.addressableAssetGroups.Count : 0;
                     Rect rect = GUILayoutUtility.GetRect(135f, EditorGUIUtility.singleLineHeight);
-                    EditorGUI.LabelField(rect, $"{mod.addressableAssetGroups.Count} Addressable Group{(mod.addressableAssetGroups.Count == 1 ? "" : "s")}", EditorStyles.label);
+                    EditorGUI.LabelField(rect, $"{groupCount} Addressable Group{(groupCount == 1 ? "" : "s")}", EditorStyles.label);
                     if (ModsConfig.Instance.colorBackgrounds)
                     {
                         Rect colorRect = GUILayoutUtility.GetRect(EditorGUIUtility.singleLineHeight, EditorGUIUtility.singleLineHeight, GUILayout.Width(EditorGUIUtility.singleLineHeight));
-                        mod.Color = EditorGUI.ColorField(colorRect, GUIContent.none, mod.Color, false, true, false);
+                        using (EditorGUI.ChangeCheckScope changeCheck = new())
+                        {
+                            Color newColor = EditorGUI.ColorField(colorRect, GUIContent.none, mod.Color, false, true, false);
+                            if (changeCheck.changed)
+                            {
+                                mod.Color = newColor;
+                                EditorUtility.SetDirty(mod);
+                            }
+                        }
                     }
                 }
             }
@@ -57,19 +79,25 @@ namespace ThunderRoad.Mods
             {
                 if (GUILayout.Button("Update Addressables", EditorStyles.toolbarButton))
                 {
+                    if (mod.addressableAssetGroups == null) mod.addressableAssetGroups = new();
                     mod.addressableAssetGroups.Clear();
-                    foreach (string id in AssetDatabase.FindAssets("t:AddressableAssetGroup"))
+                    if (!string.IsNullOrEmpty(mod.modName))
                     {
-                        string path = AssetDatabase.GUIDToAssetPath(id);
-                        AddressableAssetGroup addressableAssetGroup = AssetDatabase.LoadAssetAtPath<AddressableAssetGroup>(path);
-                        if (addressableAssetGroup == null) continue;
-                        if (addressableAssetGroup.name.ToLower().Contains(mod.modName.ToLower()) || mod.modName.ToLower().Contains(addressableAssetGroup.name.ToLower().SplitAndTakeFirst("_")))
+                        foreach (string id in AssetDatabase.FindAssets("t:AddressableAssetGroup"))
                         {
-                            if (ModsConfig.Instance.mods.All(m => !m.addressableAssetGroups.Contains(addressableAssetGroup)))
-                                mod.addressableAssetGroups.Add(addressableAssetGroup);
+                            string path = AssetDatabase.GUIDToAssetPath(id);
+                            AddressableAssetGroup addressableAssetGroup = AssetDatabase.LoadAssetAtPath<AddressableAssetGroup>(path);
+                            if (addressableAssetGroup == null) continue;
+                            if (addressableAssetGroup.name.ToLower().Contains(mod.modName.ToLower()) || mod.modName.ToLower().Contains(addressableAssetGroup.name.ToLower().SplitAndTakeFirst("_")))
+                            {
+                                if (ModsConfig.Instance.mods.All(m => m == null || m.addressableAssetGroups == null || !m.addressableAssetGroups.Contains(addressableAssetGroup)))
+                                    mod.addressableAssetGroups.Add(addressableAssetGroup);
+                            }
                         }
                     }
 
+                    EditorUtility.SetDirty(mod);
+                    AssetDatabase.SaveAssets();
                     AddressablesGroupsWindow.TryRefresh();
                 }
 
@@ -129,7 +157,7 @@ namespace ThunderRoad.Mods
             using (new EditorGUILayout.VerticalScope("helpbox"))
             {
                 mod.addressablesFoldedOut = EditorGUILayout.Foldout(mod.addressablesFoldedOut, "Addressables Groups", true);
-                if (mod.addressablesFoldedOut)
+                if (mod.addressablesFoldedOut && mod.addressableAssetGroups != null)
                 {
                     foreach (AddressableAssetGroup addressableAssetGroup in mod.addressableAssetGroups)
                         EditorGUILayout.ObjectField(addressableAssetGroup, typeof(AddressableAssetGroup), false);
@@ -144,9 +172,9 @@ namespace ThunderRoad.Mods
                 mod.catalogsFoldedOut = EditorGUILayout.Foldout(mod.catalogsFoldedOut, "Catalogs", true);
                 if (mod.catalogsFoldedOut)
                 {
-                    if (mod.catalogs.Count == 0)
+                    if (mod.catalogs == null || mod.catalogs.Count == 0)
                     {
-                        EditorGUILayout.HelpBox($"No catalogs found, use the Update Jsons button to find all Jsons belonging to {mod.modName}.", MessageType.None);
+                        EditorGUILayout.HelpBox($"No catalogs found, use the Get Mod Jsons button to find all Jsons belonging to {mod.modName}.", MessageType.None);
                         return;
                     }
 
@@ -193,15 +221,21 @@ namespace ThunderRoad.Mods
 
                 if (mod.manifestFoldedOut)
                 {
-                    mod.modAuthor = EditorGUILayout.TextField("Author", mod.modAuthor);
-                    using (new EditorGUILayout.HorizontalScope())
+                    using (EditorGUI.ChangeCheckScope changeCheck = new())
                     {
-                        EditorGUILayout.LabelField("Description", GUILayout.MaxWidth(EditorGUIUtility.labelWidth));
-                        mod.modDescription = EditorGUILayout.TextArea(mod.modDescription);
-                    }
+                        mod.modAuthor = EditorGUILayout.TextField("Author", mod.modAuthor);
+                        using (new EditorGUILayout.HorizontalScope())
+                        {
+                            EditorGUILayout.LabelField("Description", GUILayout.MaxWidth(EditorGUIUtility.labelWidth));
+                            mod.modDescription = EditorGUILayout.TextArea(mod.modDescription);
+                        }
 
-                    mod.modVersion = EditorGUILayout.TextField("Version", mod.modVersion);
-                    mod.modThumbnail = EditorGUILayout.TextField("Thumbnail", mod.modThumbnail);
+                        mod.modVersion = EditorGUILayout.TextField("Version", mod.modVersion);
+                        mod.modThumbnail = EditorGUILayout.TextField("Thumbnail", mod.modThumbnail);
+
+                        if (changeCheck.changed)
+                            EditorUtility.SetDirty(mod);
+                    }
                 }
             }
         }
@@ -224,9 +258,13 @@ namespace ThunderRoad.Mods
                             if (AssetDatabase.LoadAssetAtPath<ProjectLink>(scriptSyncerPath) is ProjectLink projectLink)
                                 menu.AddItem(new GUIContent(projectLink.name), false, () =>
                                 {
-                                    mod.projectLinks.Add(projectLink);
-                                    EditorUtility.SetDirty(mod);
-                                    AssetDatabase.SaveAssets();
+                                    if (mod.projectLinks == null) mod.projectLinks = new();
+                                    if (!mod.projectLinks.Contains(projectLink))
+                                    {
+                                        mod.projectLinks.Add(projectLink);
+                                        EditorUtility.SetDirty(mod);
+                                        AssetDatabase.SaveAssets();
+                                    }
                                 });
                         }
                         menu.AddSeparator("");
@@ -237,9 +275,13 @@ namespace ThunderRoad.Mods
                             if (AssetDatabase.LoadAssetAtPath<ScriptBridge>(scriptSyncerPath) is ScriptBridge scriptBridge)
                                 menu.AddItem(new GUIContent(scriptBridge.name), false, () =>
                                 {
-                                    mod.scriptBridges.Add(scriptBridge);
-                                    EditorUtility.SetDirty(mod);
-                                    AssetDatabase.SaveAssets();
+                                    if (mod.scriptBridges == null) mod.scriptBridges = new();
+                                    if (!mod.scriptBridges.Contains(scriptBridge))
+                                    {
+                                        mod.scriptBridges.Add(scriptBridge);
+                                        EditorUtility.SetDirty(mod);
+                                        AssetDatabase.SaveAssets();
+                                    }
                                 });
                         }
 
@@ -280,7 +322,17 @@ namespace ThunderRoad.Mods
                                         {
                                             using (new EditorGUI.DisabledScope(true))
                                                 EditorGUILayout.TextField(projectLink.csProjPath, GUILayout.ExpandWidth(true));
-                                            projectLink.linkState = (ProjectLink.LinkState)EditorGUILayout.EnumPopup(projectLink.linkState, GUILayout.MaxWidth(80f));
+
+                                            using (EditorGUI.ChangeCheckScope changeCheck = new())
+                                            {
+                                                ProjectLink.LinkState newState = (ProjectLink.LinkState)EditorGUILayout.EnumPopup(projectLink.linkState, GUILayout.MaxWidth(80f));
+                                                if (changeCheck.changed)
+                                                {
+                                                    projectLink.linkState = newState;
+                                                    projectLink.RefreshLinkState();
+                                                    EditorUtility.SetDirty(projectLink);
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -288,7 +340,7 @@ namespace ThunderRoad.Mods
                         }
                     }
 
-                    if (mod.scriptBridges.Count == 0) return;
+                    if (mod.scriptBridges == null || mod.scriptBridges.Count == 0) return;
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         GUILayout.Space(15f);

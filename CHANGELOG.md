@@ -1,10 +1,40 @@
-- [Fix] AddressablesGroupsWindow.cs renaming now works as expected, refreshing the UI when needed
-- [Fix] Mod renaming now also changes `modName` instead of just modifying `folderName`, causing desyncs
+- [New] Sync builder settings before running/stopping the game or exporting jsons manually
 
-- [New] Add tooltips to ModBuilderWindow.cs
-- [New] Add functionality to Run Game and Stop Game buttons
-- [New] Add mod pinning to ModBuilderWindow.cs & AddressablesGroupsWindow.cs
+- [Improvement] Coalesce rapid `ProjectLink` file watcher events and avoid double-collecting `.cs` files on sync
+- [Improvement] Only write `EditorPrefs` and config changes when values actually change in `ModBuilderWindow`
+- [Improvement] Hide empty groups and mods when searching in the Addressables Groups window
+- [Improvement] Validate game exe and catalog folder paths before exporting jsons
 
-- [Change] Always show scrollbars for ModBuilderWindow.cs
-- [Change] "Rename Folder" is now "Rename" in Mod.cs
-- [Change] Search the project instead of just registered groups in case of strays
+- [Change] Updated empty catalogs helpbox text from "Update Jsons" to "Get Mod Jsons"
+- [Change] Only disable watchers on startup in `ProjectLinkPause` if syncing is actually paused
+
+- [Fix] Deleting a mod in the Addressables Groups window deleting the wrong `.asset` file
+- [Fix] Right-clicking "Remove" on a mod not actually deleting the asset
+- [Fix] Drag-and-drop mod reordering moving the wrong mod when private or pinned mods exist
+- [Fix] `[SerializeReference]` on `Mod` fields in `ModsConfig` breaking serialization
+- [Fix] `ModsConfig.OnValidate` wiping `defaultMod`'s addressable groups
+- [Fix] `ModsConfig.IsNameTaken` always returning `null` for the out `mod`
+- [Fix] `ModsConfig.LoadConfig` searching for `t:ModConfig` instead of `t:ModsConfig`
+- [Fix] Creating the `Default` mod asset directly inside `OnValidate`
+- [Fix] `ReflectionTypeLoadException` and abstract type issues in `ModsConfig.OnValidate`
+- [Fix] `ProjectLink` file watcher errors when files change
+- [Fix] `SelectAsmdef` locking the `.asmdef` instead of selecting it
+- [Fix] `ProjectLink` leaking `FileSystemWatcher` instances on re-link and failing to recreate watchers when unpausing
+- [Fix] Fragile path handling in `ProjectLink`
+- [Fix] `ModEditor` freezing the editor by saving assets every frame when a mod has 0 jsons
+- [Fix] `ModEditor` leaking `finishedDefaultHeaderGUI` callbacks by unsubscribing in `OnDestroy` instead of `OnDisable`
+- [Fix] Changing a `ProjectLink`'s state in `ModEditor` not refreshing the link
+- [Fix] `Mod.ClearMissingReferences` not catching destroyed Unity objects
+- [Fix] `Mod.OnValidate` skipping `base.OnValidate()`
+- [Fix] `Check Before Building` toggle not saving due to mismatched `EditorPrefs` key
+- [Fix] `Compile Connected Projects` toggle being ignored during builds
+- [Fix] Assembly build progress bar freezing because `Task.Wait()` blocked the main thread
+- [Fix] Collection modified error when clicking Validate in `ModBuilderWindow`
+- [Fix] "Open Addressables Window" button using the wrong menu path
+- [Fix] Reversed null check in `ModBuilderWindow.DrawMod`
+- [Fix] Addressables Groups window crashing in `OnEnable` if Addressables isn't initialized yet
+- [Fix] Addressables Groups search bar not reloading the tree view when typing
+- [Fix] Pressing Enter in `AssetLabelPopup` not adding new labels
+- [Fix] Renaming and deleting addressable entries matching by address string instead of entry ID
+- [Fix] Missing `SetDirty` calls across mod colors, manifest fields, project links, group moves, and config toggles
+- [Fix] Various missing null checks across `ModEditor`, `ModsConfig`, `ModBuilderWindow`, and `AddressablesGroupsTreeView`

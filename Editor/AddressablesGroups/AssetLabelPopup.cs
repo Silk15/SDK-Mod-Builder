@@ -32,11 +32,37 @@ namespace ThunderRoad.Mods
             if (searchFieldStyle == null) searchFieldStyle = GUI.skin.FindStyle("SearchTextField");
             GUILayout.BeginArea(new Rect(10, 10, rect.width - 20, rect.height - 20));
 
+            List<string> allLabels = settings.GetLabels();
+            if (Event.current.type == EventType.KeyDown && (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter))
+            {
+                string trimmedLabel = searchString?.Trim();
+                if (!string.IsNullOrEmpty(trimmedLabel))
+                {
+                    if (!allLabels.Contains(trimmedLabel))
+                        settings.AddLabel(trimmedLabel);
+
+                    foreach (AddressableAssetEntry entry in entries)
+                        entry.SetLabel(trimmedLabel, true);
+
+                    searchString = "";
+                    EditorUtility.SetDirty(settings);
+                    onUpdateCallback?.Invoke();
+                    allLabels = settings.GetLabels();
+                }
+
+                Event.current.Use();
+            }
+
             searchString = EditorGUILayout.TextField(searchString, searchFieldStyle);
             GUILayout.Space(5);
 
-            List<string> allLabels = settings.GetLabels();
-            foreach (string pinned in new[] { "Low", "High", "Android", "Windows" })
+            foreach (string pinned in new[]
+                     {
+                         "Low", 
+                         "High", 
+                         "Android", 
+                         "Windows"
+                     })
                 if (allLabels.Remove(pinned)) allLabels.Insert(0, pinned);
 
             using (EditorGUILayout.ScrollViewScope scrollViewScope = new(scrollPosition, "box", GUILayout.ExpandHeight(true)))
@@ -59,21 +85,6 @@ namespace ThunderRoad.Mods
                         onUpdateCallback?.Invoke();
                     }
                 }
-            }
-
-            if (Event.current.keyCode == KeyCode.KeypadEnter && Event.current.type == EventType.KeyDown)
-            {
-                if (!allLabels.Contains(searchString))
-                {
-                    settings.AddLabel(searchString);
-                    foreach (AddressableAssetEntry entry in entries)
-                        entry.SetLabel(searchString, true);
-
-                    EditorUtility.SetDirty(settings);
-                    onUpdateCallback?.Invoke();
-                }
-
-                Event.current.Use();
             }
 
             GUILayout.EndArea();

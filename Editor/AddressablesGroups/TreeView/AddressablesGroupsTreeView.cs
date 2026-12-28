@@ -39,7 +39,8 @@ namespace ThunderRoad.Mods
             {
                 id = 0,
                 depth = -1,
-                displayName = "Root"
+                displayName = "Root",
+                children = new List<TreeViewItem>()
             };
 
             int idCounter = 1;
@@ -59,6 +60,7 @@ namespace ThunderRoad.Mods
         public void MakeMod(Mod mod, AddressableTreeViewItem root, ref int idCounter)
         {
             if (mod.isPrivateMod) return;
+            bool isSearching = !string.IsNullOrEmpty(searchString);
             AddressableTreeViewItem modCategory = new()
             {
                 id = idCounter++,
@@ -67,39 +69,48 @@ namespace ThunderRoad.Mods
                 isInteractable = true
             };
 
-            modEntries[modCategory.id] = mod;
-            root.AddChild(modCategory);
-            foreach (AddressableAssetGroup addressableAssetGroup in mod.addressableAssetGroups)
+            if (mod.addressableAssetGroups != null)
             {
-                if (addressableAssetGroup == null) continue;
-                AddressableTreeViewItem groupItem = new()
+                foreach (AddressableAssetGroup addressableAssetGroup in mod.addressableAssetGroups)
                 {
-                    id = idCounter++,
-                    depth = 1,
-                    displayName = addressableAssetGroup.name,
-                    isInteractable = !config.readonlyGroups.Contains(addressableAssetGroup)
-                };
-
-                modCategory.AddChild(groupItem);
-                foreach (AddressableAssetEntry addressableAssetEntry in addressableAssetGroup.entries)
-                {
-                    if (addressableAssetEntry == null) continue;
-                    if (!string.IsNullOrEmpty(searchString) && !addressableAssetEntry.address.Contains(searchString, StringComparison.OrdinalIgnoreCase)) continue;
-                    AddressableTreeViewItem entryItem = new()
+                    if (addressableAssetGroup == null) continue;
+                    AddressableTreeViewItem groupItem = new()
                     {
                         id = idCounter++,
-                        depth = 2,
-                        displayName = addressableAssetEntry.address,
+                        depth = 1,
+                        displayName = addressableAssetGroup.name,
                         isInteractable = !config.readonlyGroups.Contains(addressableAssetGroup)
                     };
 
-                    Texture2D cachedIcon = AssetDatabase.GetCachedIcon(addressableAssetEntry.AssetPath) as Texture2D;
-                    if (cachedIcon != null) entryItem.icon = cachedIcon;
-                    groupItem.AddChild(entryItem);
+                    foreach (AddressableAssetEntry addressableAssetEntry in addressableAssetGroup.entries)
+                    {
+                        if (addressableAssetEntry == null) continue;
+                        if (isSearching && !addressableAssetEntry.address.Contains(searchString, StringComparison.OrdinalIgnoreCase)) continue;
+                        AddressableTreeViewItem entryItem = new()
+                        {
+                            id = idCounter++,
+                            depth = 2,
+                            displayName = addressableAssetEntry.address,
+                            isInteractable = !config.readonlyGroups.Contains(addressableAssetGroup)
+                        };
 
-                    entries[entryItem.id] = addressableAssetEntry;
-                    if (config.drawSubAssets) DrawChildren(addressableAssetEntry, addressableAssetEntry.MainAsset, entryItem, ref idCounter);
+                        Texture2D cachedIcon = AssetDatabase.GetCachedIcon(addressableAssetEntry.AssetPath) as Texture2D;
+                        if (cachedIcon != null) entryItem.icon = cachedIcon;
+                        groupItem.AddChild(entryItem);
+
+                        entries[entryItem.id] = addressableAssetEntry;
+                        if (config.drawSubAssets) DrawChildren(addressableAssetEntry, addressableAssetEntry.MainAsset, entryItem, ref idCounter);
+                    }
+
+                    if (!isSearching || groupItem.hasChildren)
+                        modCategory.AddChild(groupItem);
                 }
+            }
+
+            if (!isSearching || modCategory.hasChildren)
+            {
+                modEntries[modCategory.id] = mod;
+                root.AddChild(modCategory);
             }
         }
 
@@ -140,14 +151,18 @@ namespace ThunderRoad.Mods
         public void UpdateSettings()
         {
             config.OnValidate();
-            HashSet<AddressableAssetGroup> tracked = new(config.mods.SelectMany(c => c.addressableAssetGroups).Select(g => (AddressableAssetGroup)g));
+            if (Settings == null) return;
+
+            HashSet<AddressableAssetGroup> tracked = new(config.mods.Where(c => c != null && c.addressableAssetGroups != null).SelectMany(c => c.addressableAssetGroups));
             List<AddressableAssetGroup> untracked = Settings.groups.Where(g => g != null && !tracked.Contains(g)).ToList();
             if (untracked.Count > 0)
             {
                 Mod defaultMod = config.GetDefaultMod();
                 if (defaultMod != null)
                 {
+                    if (defaultMod.addressableAssetGroups == null) defaultMod.addressableAssetGroups = new();
                     defaultMod.addressableAssetGroups.AddRange(untracked);
+                    EditorUtility.SetDirty(defaultMod);
                     EditorUtility.SetDirty(config);
                 }
             }
@@ -228,16 +243,18 @@ namespace ThunderRoad.Mods
 
         public Mod GetMod(AddressableTreeViewItem item)
         {
+            if (item == null) return null;
             AddressableTreeViewItem current = item;
             int depth = item.depth;
             while (depth > 0)
             {
                 current = current.parent as AddressableTreeViewItem;
-                if (current == null) break;
+                if (current == null) return null;
                 depth = current.depth;
             }
 
-            return config.GetMod(current!.displayName);
+            if (modEntries.TryGetValue(current.id, out Mod mod)) return mod;
+            return config.GetMod(current.displayName);
         }
 
         public void DrawLabel(Rect rect, AddressableAssetEntry entry, bool empty = false)
@@ -260,7 +277,18 @@ namespace ThunderRoad.Mods
             }
         }
 
-        public void DrawColor(Rect rect, Mod mod) => mod.Color = EditorGUI.ColorField(rect, GUIContent.none, mod.Color, false, true, false);
+        public void DrawColor(Rect rect, Mod mod)
+        {
+            using (EditorGUI.ChangeCheckScope changeCheck = new())
+            {
+                Color newColor = EditorGUI.ColorField(rect, GUIContent.none, mod.Color, false, true, false);
+                if (changeCheck.changed)
+                {
+                    mod.Color = newColor;
+                    EditorUtility.SetDirty(mod);
+                }
+            }
+        }
 
         protected override void DoubleClickedItem(int id)
         {
@@ -350,28 +378,26 @@ namespace ThunderRoad.Mods
 
             bool configDirty = false;
             bool settingsDirty = false;
+            bool assetsDeleted = false;
             foreach (AddressableTreeViewItem item in sortedItems)
             {
                 if (item.depth == 2)
                 {
                     bool response = EditorUtility.DisplayDialog("Warning", "Are you sure you would like to remove this asset?", "Yes", "No");
-                    if (!response) return;
+                    if (!response) continue;
 
-                    AddressableAssetGroup group = GetGroupFromItem(item.parent);
-                    if (group != null)
+                    if (entries.TryGetValue(item.id, out AddressableAssetEntry entry) && entry != null && entry.parentGroup != null)
                     {
-                        AddressableAssetEntry entry = group.entries.FirstOrDefault(e => e.address == item.displayName);
-                        if (entry != null)
-                        {
-                            group.RemoveAssetEntry(entry);
-                            EditorUtility.SetDirty(group);
-                        }
+                        AddressableAssetGroup group = entry.parentGroup;
+                        group.RemoveAssetEntry(entry);
+                        EditorUtility.SetDirty(group);
+                        settingsDirty = true;
                     }
                 }
                 else if (item.depth == 1)
                 {
                     bool response = EditorUtility.DisplayDialog("Warning", "Are you sure you would like to remove this group?", "Yes", "No");
-                    if (!response) return;
+                    if (!response) continue;
 
                     AddressableAssetGroup group = GetGroupFromItem(item);
                     if (group != null)
@@ -382,16 +408,16 @@ namespace ThunderRoad.Mods
                 }
                 else if (item.depth == 0)
                 {
-                    int index = rootItem.children.IndexOf(item);
-                    if (index >= 0 && index < config.mods.Count)
+                    if (modEntries.TryGetValue(item.id, out Mod mod) && mod != null)
                     {
                         bool response = EditorUtility.DisplayDialog("Warning", "Are you sure you would like to remove this mod?", "Yes", "No");
-                        if (!response) return;
+                        if (!response) continue;
                         
-                        config.mods.RemoveAt(index);
-                        Mod mod = config.mods[index];
+                        if (config.pinnedMod == mod) config.pinnedMod = null;
+                        config.mods.Remove(mod);
+                        configDirty = true;
                         AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(mod));
-                        AssetDatabase.Refresh();
+                        assetsDeleted = true;
                     }
                 }
             }
@@ -399,6 +425,7 @@ namespace ThunderRoad.Mods
             if (configDirty) EditorUtility.SetDirty(config);
             if (settingsDirty) EditorUtility.SetDirty(Settings);
             AssetDatabase.SaveAssets();
+            if (assetsDeleted) AssetDatabase.Refresh();
             Reload();
         }
 
@@ -447,53 +474,44 @@ namespace ThunderRoad.Mods
             if (!args.acceptedRename || string.IsNullOrWhiteSpace(args.newName))
                 return;
 
-            if (FindItem(args.itemID, rootItem) is not AddressableTreeViewItem item)
-                return;
+            AddressableTreeViewItem item = FindItem(args.itemID, rootItem) as AddressableTreeViewItem;
+            if (item == null) return;
 
             string trimmedName = args.newName.Trim();
             if (item.depth == 0)
             {
-                Mod mod = config != null ? config.GetMod(args.originalName) : null;
+                if (!modEntries.TryGetValue(item.id, out Mod mod) || mod == null)
+                    mod = config != null ? config.GetMod(args.originalName) : null;
+
                 if (mod is Object modAsset)
                 {
                     string path = AssetDatabase.GetAssetPath(modAsset);
                     if (!string.IsNullOrEmpty(path))
                     {
-                        Undo.RecordObject(modAsset, "Rename Mod");
                         AssetDatabase.RenameAsset(path, trimmedName);
                         EditorUtility.SetDirty(modAsset);
                     }
                 }
 
-                if (config != null)
-                {
-                    Undo.RecordObject(config, "Rename Mod in Config");
-                    EditorUtility.SetDirty(config);
-                }
+                if (config != null) EditorUtility.SetDirty(config);
             }
             else if (item.depth == 1)
             {
                 AddressableAssetGroup group = GetGroupFromItem(item);
                 if (group != null && group.Name != trimmedName)
                 {
-                    Undo.RecordObject(group, "Rename Addressable Group");
                     group.Name = trimmedName;
                     group.SetDirty(AddressableAssetSettings.ModificationEvent.GroupRenamed, group, true, true);
                     EditorUtility.SetDirty(group);
                 }
             }
-            else if (item.depth == 2 && item.parent is AddressableTreeViewItem parentItem)
+            else if (item.depth == 2)
             {
-                AddressableAssetGroup group = GetGroupFromItem(parentItem);
-                if (group != null)
+                if (entries.TryGetValue(item.id, out AddressableAssetEntry entry) && entry != null && entry.address != trimmedName)
                 {
-                    AddressableAssetEntry entry = group.entries.FirstOrDefault(e => e.address == args.originalName);
-                    if (entry != null && entry.address != trimmedName)
-                    {
-                        Undo.RecordObject(group, "Rename Addressable Entry");
-                        entry.SetAddress(trimmedName);
-                        EditorUtility.SetDirty(group);
-                    }
+                    AddressableAssetGroup group = entry.parentGroup;
+                    entry.SetAddress(trimmedName);
+                    if (group != null) EditorUtility.SetDirty(group);
                 }
             }
 
@@ -503,7 +521,7 @@ namespace ThunderRoad.Mods
 
         public AddressableAssetGroup GetGroupFromItem(TreeViewItem item)
         {
-            if (item == null) return null;
+            if (item == null || Settings == null) return null;
             string targetName = item.depth == 1 ? item.displayName : item.depth == 2 ? item.parent.displayName : string.Empty;
             return Settings.groups.FirstOrDefault(g => g != null && g.name == targetName);
         }
@@ -535,14 +553,14 @@ namespace ThunderRoad.Mods
         protected override void ContextClickedItem(int id)
         {
             AddressableTreeViewItem item = FindItem(id, rootItem) as AddressableTreeViewItem;
-            if (!item!.isInteractable && item.depth != 1) return;
+            if (item == null || (!item.isInteractable && item.depth != 1)) return;
 
             GenericMenu menu = new();
             IList<int> currentSelection = GetSelection();
 
             if (currentSelection.Count > 1 && currentSelection.Contains(id))
             {
-                List<AddressableTreeViewItem> items = currentSelection.Select(selId => FindItem(selId, rootItem) as AddressableTreeViewItem).ToList();
+                List<AddressableTreeViewItem> items = currentSelection.Select(selId => FindItem(selId, rootItem) as AddressableTreeViewItem).Where(i => i != null).ToList();
                 if (items.Any(i => i.depth == 2))
                 {
                     List<AddressableAssetEntry> selectedEntries = items
@@ -572,9 +590,11 @@ namespace ThunderRoad.Mods
                     menu.AddSeparator("");
                     menu.AddItem(new GUIContent("Simplify Addresses"), false, () =>
                     {
-                        foreach (AddressableTreeViewItem assetItem in items.Where(i => i.depth == 2))
-                            if (entries.TryGetValue(assetItem.id, out AddressableAssetEntry entry))
-                                entry.SetAddress(Path.GetFileNameWithoutExtension(entry.AssetPath));
+                        foreach (AddressableAssetEntry entry in selectedEntries)
+                        {
+                            entry.SetAddress(Path.GetFileNameWithoutExtension(entry.AssetPath));
+                            if (entry.parentGroup != null) EditorUtility.SetDirty(entry.parentGroup);
+                        }
 
                         EditorUtility.SetDirty(Settings);
                         Reload();
@@ -586,7 +606,12 @@ namespace ThunderRoad.Mods
                         for (int i = selectedEntries.Count - 1; i >= 0; i--)
                         {
                             AddressableAssetEntry entry = selectedEntries[i];
-                            entry.parentGroup.RemoveAssetEntry(entry);
+                            if (entry.parentGroup != null)
+                            {
+                                AddressableAssetGroup group = entry.parentGroup;
+                                group.RemoveAssetEntry(entry);
+                                EditorUtility.SetDirty(group);
+                            }
                         }
 
                         EditorUtility.SetDirty(Settings);
@@ -601,17 +626,34 @@ namespace ThunderRoad.Mods
                     menu.AddItem(new GUIContent("Create/Addressable Group"), false, () =>
                     {
                         AddressableAssetGroup group = Settings.CreateGroup("New Group", false, false, true, Settings.DefaultGroup.Schemas);
-                        Mod mod = config.GetMod(item.displayName);
-                        if (mod != null) mod.addressableAssetGroups.Add(group);
+                        Mod mod = modEntries.TryGetValue(item.id, out Mod foundMod) ? foundMod : config.GetMod(item.displayName);
+                        if (mod != null)
+                        {
+                            if (mod.addressableAssetGroups == null) mod.addressableAssetGroups = new();
+                            mod.addressableAssetGroups.Add(group);
+                            EditorUtility.SetDirty(mod);
+                        }
+
                         EditorUtility.SetDirty(config);
+                        AssetDatabase.SaveAssets();
                         Reload();
                     });
                     
                     menu.AddSeparator("");
                     menu.AddItem(new GUIContent("Remove"), false, () =>
                     {
-                        config.mods.RemoveAll(c => c.name == item.displayName);
+                        Mod mod = modEntries.TryGetValue(item.id, out Mod foundMod) ? foundMod : config.GetMod(item.displayName);
+                        if (mod == null) return;
+
+                        bool sure = EditorUtility.DisplayDialog("Are You Sure?", "Are you sure you would like to delete this mod? This will not delete your Addressables or Jsons.", "Yes", "No");
+                        if (!sure) return;
+
+                        if (config.pinnedMod == mod) config.pinnedMod = null;
+                        config.mods.Remove(mod);
+                        AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(mod));
                         EditorUtility.SetDirty(config);
+                        AssetDatabase.SaveAssets();
+                        AssetDatabase.Refresh();
                         Reload();
                     });
                 }
@@ -624,6 +666,7 @@ namespace ThunderRoad.Mods
                     {
                         if (contains) config.readonlyGroups.Remove(group);
                         else config.readonlyGroups.Add(group);
+                        EditorUtility.SetDirty(config);
                         Reload();
                     });
 
@@ -642,6 +685,7 @@ namespace ThunderRoad.Mods
                         if (entries.TryGetValue(item.id, out AddressableAssetEntry entry))
                         {
                             entry.SetAddress(Path.GetFileNameWithoutExtension(entry.AssetPath));
+                            if (entry.parentGroup != null) EditorUtility.SetDirty(entry.parentGroup);
                             EditorUtility.SetDirty(Settings);
                             Reload();
                         }
@@ -656,9 +700,9 @@ namespace ThunderRoad.Mods
                     menu.AddSeparator("");
                     menu.AddItem(new GUIContent("Remove"), false, () =>
                     {
-                        AddressableAssetGroup group = GetGroupFromItem(item.parent);
-                        if (group != null && entries.TryGetValue(item.id, out AddressableAssetEntry entry))
+                        if (entries.TryGetValue(item.id, out AddressableAssetEntry entry) && entry != null && entry.parentGroup != null)
                         {
+                            AddressableAssetGroup group = entry.parentGroup;
                             group.RemoveAssetEntry(entry);
                             EditorUtility.SetDirty(group);
                             Reload();
@@ -738,15 +782,24 @@ namespace ThunderRoad.Mods
                     if (parentItem != rootItem && parentItem != null) return DragAndDropVisualMode.Rejected;
                     if (args.performDrop)
                     {
-                        List<Mod> modsToRemove = new List<Mod>();
+                        List<Mod> modsToRemove = new();
                         foreach (AddressableTreeViewItem draggedItem in draggedItems)
                         {
-                            int rootIndex = rootItem.children.IndexOf(draggedItem);
-                            if (rootIndex >= 0 && rootIndex < config.mods.Count) modsToRemove.Add(config.mods[rootIndex]);
+                            if (modEntries.TryGetValue(draggedItem.id, out Mod mod) && mod != null)
+                                modsToRemove.Add(mod);
                         }
 
-                        int insertIndex = args.insertAtIndex;
-                        if (insertIndex == -1) insertIndex = config.mods.Count;
+                        int insertIndex = config.mods.Count;
+                        if (args.insertAtIndex >= 0 && rootItem.children != null && args.insertAtIndex < rootItem.children.Count)
+                        {
+                            TreeViewItem targetChild = rootItem.children[args.insertAtIndex];
+                            if (modEntries.TryGetValue(targetChild.id, out Mod targetMod) && targetMod != null)
+                            {
+                                int mappedIndex = config.mods.IndexOf(targetMod);
+                                if (mappedIndex >= 0) insertIndex = mappedIndex;
+                            }
+                        }
+
                         foreach (Mod mod in modsToRemove)
                         {
                             int currentIndex = config.mods.IndexOf(mod);
@@ -775,11 +828,11 @@ namespace ThunderRoad.Mods
                     int insertIndex = args.insertAtIndex;
 
                     if (targetParent.depth == 0)
-                        targetMod = config.GetMod(targetParent.displayName);
+                        targetMod = modEntries.TryGetValue(targetParent.id, out Mod foundMod) ? foundMod : config.GetMod(targetParent.displayName);
 
                     else if (targetParent.depth == 1)
                     {
-                        targetMod = config.GetMod(targetParent.parent.displayName);
+                        targetMod = modEntries.TryGetValue(targetParent.parent.id, out Mod foundMod) ? foundMod : config.GetMod(targetParent.parent.displayName);
                         if (targetMod != null)
                         {
                             AddressableAssetGroup targetGroup = GetGroupFromItem(targetParent);
@@ -792,16 +845,19 @@ namespace ThunderRoad.Mods
 
                     if (args.performDrop)
                     {
-                        List<AddressableAssetGroup> groupsToMove = new List<AddressableAssetGroup>();
+                        List<AddressableAssetGroup> groupsToMove = new();
                         foreach (AddressableTreeViewItem item in draggedItems)
                         {
                             AddressableAssetGroup group = GetGroupFromItem(item);
                             if (group != null) groupsToMove.Add(group);
                         }
 
+                        if (targetMod.addressableAssetGroups == null) targetMod.addressableAssetGroups = new();
                         if (insertIndex == -1) insertIndex = targetMod.addressableAssetGroups.Count;
                         foreach (Mod category in config.mods)
                         {
+                            if (category == null || category.addressableAssetGroups == null) continue;
+                            bool modifiedCategory = false;
                             foreach (AddressableAssetGroup group in groupsToMove)
                             {
                                 if (category == targetMod)
@@ -810,13 +866,18 @@ namespace ThunderRoad.Mods
                                     if (currentIndex >= 0 && currentIndex < insertIndex) insertIndex--;
                                 }
 
-                                category.addressableAssetGroups.Remove(group);
+                                if (category.addressableAssetGroups.Remove(group))
+                                    modifiedCategory = true;
                             }
+
+                            if (modifiedCategory) EditorUtility.SetDirty(category);
                         }
 
                         insertIndex = Mathf.Clamp(insertIndex, 0, targetMod.addressableAssetGroups.Count);
                         targetMod.addressableAssetGroups.InsertRange(insertIndex, groupsToMove);
+                        EditorUtility.SetDirty(targetMod);
                         EditorUtility.SetDirty(config);
+                        AssetDatabase.SaveAssets();
                         Reload();
                     }
 

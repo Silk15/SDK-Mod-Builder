@@ -58,6 +58,7 @@ namespace ThunderRoad.Mods
 
         public new void OnValidate()
         {
+            base.OnValidate();
             isDefault = name == "Default";
             if (catalogs == null) catalogs = new();
 
@@ -72,8 +73,9 @@ namespace ThunderRoad.Mods
             ClearMissingReferences(ref addressableAssetGroups, "addressable asset group");
         }
 
-        public void ClearMissingReferences<T>(ref List<T>  list, string display)
+        public void ClearMissingReferences<T>(ref List<T> list, string display) where T : UnityEngine.Object
         {
+            if (list == null) return;
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 T item = list[i];
@@ -90,16 +92,16 @@ namespace ThunderRoad.Mods
             if (!Catalog.IsJsonLoaded())
             {
                 bool result = EditorUtility.DisplayDialog("Load Json?", "Jsons are not loaded, would you like to load them now?", "Yes", "No");
+                if (!result)
                 {
-                    if (!result)
-                    {
-                        Debug.LogWarning($"[Mod][{modName}] Cannot update mod Jsons, catalog is not loaded!");
-                        return;
-                    }
-                    Catalog.EditorLoadAllJson();
+                    Debug.LogWarning($"[Mod][{modName}] Cannot update mod Jsons, catalog is not loaded!");
+                    return;
                 }
+
+                Catalog.EditorLoadAllJson();
             }
             
+            if (catalogs == null) catalogs = new();
             catalogs.Clear();
             foreach (CatalogCategory catalogCategory in Catalog.data)
             {

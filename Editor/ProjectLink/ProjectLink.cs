@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -34,12 +35,15 @@ namespace ThunderRoad.Mods
                 ""versionDefines"": [],
                 ""noEngineReferences"": false
             }";
+
+        public static readonly ConcurrentQueue<ProjectLink> PendingSyncs = new();
+        public bool syncQueued;
         
         [Group("CsProj/Path")]
         [HideLabel]
         public string csProjPath;
         
-        [TriInspector.ShowIf(nameof(linkState), LinkState.Linked)]
+        [ShowIf(nameof(linkState), LinkState.Linked)]
         [ReadOnly]
         [HideLabel]
         [Group("CsProj/Asmdef")]
@@ -51,12 +55,12 @@ namespace ThunderRoad.Mods
         [OnValueChanged(nameof(RefreshLinkState))]
         public LinkState linkState = LinkState.Unlinked;
 
-        [TriInspector.ShowIf(nameof(linkState), LinkState.Linked)]
+        [ShowIf(nameof(linkState), LinkState.Linked)]
         [Group("Files")]
         [HideReferencePicker]
         public List<CsFile> csFiles = new();
 
-        [TriInspector.ShowIf(nameof(linkState), LinkState.Linked)]
+        [ShowIf(nameof(linkState), LinkState.Linked)]
         [Group("Files")]
         [Tooltip("Use this to control what platform your scripts are compiled to. Editor is the default so that it's ignored when building mods.")]
         public List<string> includedPlatforms = new()
@@ -69,15 +73,7 @@ namespace ThunderRoad.Mods
 
         protected FileSystemWatcher folderWatcher;
         
-        public string CsProjFolder
-        {
-            get
-            {
-                string folderPath = csProjPath.Replace(Path.GetFileName(csProjPath), "");
-                folderPath = folderPath.Substring(0, folderPath.Length - 1);
-                return $@"{folderPath}";
-            }
-        }
+        public string CsProjFolder => string.IsNullOrEmpty(csProjPath) ? string.Empty : Path.GetDirectoryName(csProjPath);
         
         public static List<ProjectLink> GetAllLinks()
         {
@@ -98,11 +94,28 @@ namespace ThunderRoad.Mods
             string newPath = EditorUtility.OpenFilePanel("Select csproj file...", assetFolder, "csproj");
             if (newPath.IsNullOrEmptyOrWhitespace()) return;
             csProjPath = newPath;
+            EditorUtility.SetDirty(this);
         }
 
         [Group("CsProj/Asmdef")]
         [Button("Select Asmdef")]
-        public void SelectAsmdef() => File.Open(assemblyDefinitionPath, FileMode.Open);
+        public void SelectAsmdef()
+        {
+            if (string.IsNullOrEmpty(assemblyDefinitionPath) || !File.Exists(assemblyDefinitionPath))
+            {
+                Debug.LogWarning($"[ProjectLink {name}] Asmdef not found at: {assemblyDefinitionPath}");
+                return;
+            }
+
+            string projectRoot = Path.GetDirectoryName(Application.dataPath);
+            string relativePath = Path.GetRelativePath(projectRoot, assemblyDefinitionPath).Replace('\\', '/');
+            UnityEngine.Object asmdef = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(relativePath);
+            if (asmdef != null)
+            {
+                EditorGUIUtility.PingObject(asmdef);
+                Selection.activeObject = asmdef;
+            }
+        }
 
         public void RefreshLinkState() => UpdateSubscriptionState(linkState, false);
 
@@ -111,36 +124,17 @@ namespace ThunderRoad.Mods
             int current = csFiles.Count;
             if (File.Exists(csProjPath) && state == LinkState.Linked && (force || folderWatcher == null))
             {
-                folderWatcher = new FileSystemWatcher(CsProjFolder);
-                folderWatcher.IncludeSubdirectories = true;
-                folderWatcher.Filter = "*.*";
-                folderWatcher.Created += FileCreated;
-                folderWatcher.Changed += FileChanged;
-                folderWatcher.Renamed += FileRenamed;
-                folderWatcher.Deleted += FileDeleted;
-                folderWatcher.EnableRaisingEvents = true;
+                CreateWatcher();
+                EnsureUpdateHook();
                 CollectAllCsFiles(CsProjFolder);
                 SyncAllFiles();
             }
 
             if (state == LinkState.Unlinked && (force || folderWatcher != null))
             {
-                try
-                {
-                    folderWatcher.EnableRaisingEvents = false;
-                    folderWatcher.Created -= FileCreated;
-                    folderWatcher.Changed -= FileChanged;
-                    folderWatcher.Renamed -= FileRenamed;
-                    folderWatcher.Deleted -= FileDeleted;
-                    folderWatcher.Dispose();
-                    folderWatcher = null;
-                    assemblyDefinitionPath = "";
-                    csFiles = new List<CsFile>();
-                }
-                catch (Exception)
-                {
-                    
-                }
+                RemoveWatcher();
+                assemblyDefinitionPath = "";
+                csFiles = new List<CsFile>();
             }
             
             Debug.Log($"{(connectedMod != null ? $"[{connectedMod.modName}][ProjectLink {name}]" : $"[ProjectLink {name}]")} Updated after recompilation to {state}! ({current} -> {csFiles.Count}) file{(csFiles.Count == 1 ? "" : "s")} linked.");
@@ -148,21 +142,81 @@ namespace ThunderRoad.Mods
 
         public void SetWatchersEnabled(bool enabled)
         {
-            if (folderWatcher != null) 
+            if (enabled && linkState == LinkState.Linked && folderWatcher == null && File.Exists(csProjPath))
+            {
+                CreateWatcher();
+                EnsureUpdateHook();
+            }
+
+            if (folderWatcher != null)
                 folderWatcher.EnableRaisingEvents = enabled;
         }
 
-        private void FileCreated(object sender, FileSystemEventArgs e) => RequestSync(true);
-        private void FileChanged(object sender, FileSystemEventArgs e) => RequestSync(false);
-        private void FileRenamed(object sender, RenamedEventArgs e)    => RequestSync(true);
-        private void FileDeleted(object sender, FileSystemEventArgs e) => RequestSync(true);
-
-        private void RequestSync(bool collectFirst)
+        public void CreateWatcher()
         {
-            if (ProjectLinkPause.Paused) return;
+            RemoveWatcher();
+            if (string.IsNullOrEmpty(CsProjFolder) || !Directory.Exists(CsProjFolder)) return;
 
-            if (collectFirst) CollectAllCsFiles(CsProjFolder);
-            ForceSync();
+            folderWatcher = new FileSystemWatcher(CsProjFolder);
+            folderWatcher.IncludeSubdirectories = true;
+            folderWatcher.Filter = "*.*";
+            folderWatcher.Created += FileCreated;
+            folderWatcher.Changed += FileChanged;
+            folderWatcher.Renamed += FileRenamed;
+            folderWatcher.Deleted += FileDeleted;
+            folderWatcher.EnableRaisingEvents = !ProjectLinkPause.Paused;
+        }
+
+        public void RemoveWatcher()
+        {
+            if (folderWatcher == null) return;
+            try
+            {
+                folderWatcher.EnableRaisingEvents = false;
+                folderWatcher.Created -= FileCreated;
+                folderWatcher.Changed -= FileChanged;
+                folderWatcher.Renamed -= FileRenamed;
+                folderWatcher.Deleted -= FileDeleted;
+                folderWatcher.Dispose();
+            }
+            catch (Exception)
+            {
+                
+            }
+            finally
+            {
+                folderWatcher = null;
+            }
+        }
+
+        private void FileCreated(object sender, FileSystemEventArgs e) => TrySync();
+        private void FileChanged(object sender, FileSystemEventArgs e) => TrySync();
+        private void FileRenamed(object sender, RenamedEventArgs e)    => TrySync();
+        private void FileDeleted(object sender, FileSystemEventArgs e) => TrySync();
+
+        private void TrySync()
+        {
+            if (ProjectLinkPause.Paused || syncQueued) return;
+            syncQueued = true;
+            PendingSyncs.Enqueue(this);
+        }
+
+        private static void EnsureUpdateHook()
+        {
+            EditorApplication.update -= SyncPending;
+            EditorApplication.update += SyncPending;
+        }
+
+        private static void SyncPending()
+        {
+            if (PendingSyncs.IsEmpty) return;
+            while (PendingSyncs.TryDequeue(out ProjectLink link))
+            {
+                if (link == null) continue;
+                link.syncQueued = false;
+                if (!ProjectLinkPause.Paused && link.linkState == LinkState.Linked)
+                    link.ForceSync();
+            }
         }
 
         public void ForceSync()
@@ -201,6 +255,7 @@ namespace ThunderRoad.Mods
 
         private void SyncAllFiles()
         {
+            string projectRoot = Path.GetDirectoryName(Application.dataPath);
             for (int i = csFiles.Count - 1; i >= 0; i--)
             {
                 CsFile csFile = csFiles[i];
@@ -212,7 +267,7 @@ namespace ThunderRoad.Mods
                         break;
                     
                     case ImportRequirement.Import:
-                        string filePath = csFile.InternalPath.Substring(csFile.InternalPath.IndexOf("Assets"));
+                        string filePath = Path.GetRelativePath(projectRoot, csFile.InternalPath).Replace('\\', '/');
                         AssetDatabase.ImportAsset(filePath);
                         break;
                     
@@ -224,7 +279,7 @@ namespace ThunderRoad.Mods
             (string assemblyName, string rootNamespace) info = GetAssemblyInfo();
             if (info.assemblyName != null)
             {
-                if (assemblyDefinitionPath.IsNullOrEmptyOrWhitespace()) assemblyDefinitionPath = Path.GetDirectoryName(Path.Combine(Path.GetDirectoryName(Application.dataPath), AssetDatabase.GetAssetPath(this)));
+                if (assemblyDefinitionPath.IsNullOrEmptyOrWhitespace()) assemblyDefinitionPath = Path.GetDirectoryName(Path.Combine(projectRoot, AssetDatabase.GetAssetPath(this)));
                 if (assemblyDefinitionPath.Contains(".asmdef"))
                 {
                     if (File.Exists(assemblyDefinitionPath)) File.Delete(assemblyDefinitionPath);
@@ -247,7 +302,7 @@ namespace ThunderRoad.Mods
         {
             string assetFolder = Path.GetDirectoryName(Path.Combine(Path.GetDirectoryName(Application.dataPath), AssetDatabase.GetAssetPath(this)));
             csFiles = new List<CsFile>();
-            if (!Directory.Exists(pathRoot))
+            if (string.IsNullOrEmpty(pathRoot) || !Directory.Exists(pathRoot))
             {
                 Debug.LogWarning($"[Mods] Couldn't find directory: {pathRoot}");
                 return;
@@ -269,29 +324,31 @@ namespace ThunderRoad.Mods
 
         private void EnsureCompleteLocalPathExists(string pathRoot, string path)
         {
-            string[] pathParts = path.Split('\\');
-            string enteredPath = pathRoot;
-            for (int i = 0; i < pathParts.Length; i++)
-            {
-                if (i == pathParts.Length - 1) break;
-                enteredPath = $"{enteredPath}\\{pathParts[i]}";
-                if (!Directory.Exists(enteredPath)) Directory.CreateDirectory(enteredPath);
-            }
+            string fullPath = Path.Combine(pathRoot, path.TrimStart('\\', '/'));
+            string fullDirectory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(fullDirectory) && !Directory.Exists(fullDirectory))
+                Directory.CreateDirectory(fullDirectory);
         }
 
         private static void BeforeAssemblyReload()
         {
             AssemblyReloadEvents.beforeAssemblyReload -= BeforeAssemblyReload;
+            EditorApplication.update -= SyncPending;
+            while (PendingSyncs.TryDequeue(out ProjectLink link))
+                if (link != null) link.syncQueued = false;
+
             RunOnAllProjectLinks(scriptSyncer => scriptSyncer.UpdateSubscriptionState(LinkState.Unlinked, true));
         }
 
         [DidReloadScripts]
         public static void AfterPostProcess()
         {
+            EnsureUpdateHook();
             if (!ProjectLinkPause.Paused)
                 RunOnAllProjectLinks(s => s.UpdateSubscriptionState(s.linkState, true));
 
             #pragma warning disable UDR0001
+            AssemblyReloadEvents.beforeAssemblyReload -= BeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeAssemblyReload;
             #pragma warning restore UDR0001
         }

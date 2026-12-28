@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using TriInspector.Utilities;
 using UnityEditor;
@@ -51,7 +53,7 @@ namespace ThunderRoad.Mods
             gameExePath = EditorPrefs.GetString("TRAB.GameExePath");
             clearCache = EditorPrefs.GetBool("TRAB.ClearCache");
             autoSave = EditorPrefs.GetBool("TRMB.AutoSave");
-            checkBeforeBuilding = EditorPrefs.GetBool("TRMB.SaveBeforeBuilding");
+            checkBeforeBuilding = EditorPrefs.GetBool("TRMB.CheckBeforeBuilding");
             runGameAfterBuild = EditorPrefs.GetBool("TRAB.RunGameAfterBuild");
             cleanDestination = EditorPrefs.GetBool("TRAB.CleanDestination");
             runGameArguments = EditorPrefs.GetString("TRAB.RunGameArguments");
@@ -75,6 +77,7 @@ namespace ThunderRoad.Mods
                 {
                     foreach (Mod mod in config.mods)
                     {
+                        if (mod == null) continue;
                         mod.modFoldedOut = true;
                         EditorUtility.SetDirty(mod);
                     }
@@ -86,22 +89,38 @@ namespace ThunderRoad.Mods
                 {
                     foreach (Mod mod in config.mods)
                     {
+                        if (mod == null) continue;
                         mod.modFoldedOut = false;
                         EditorUtility.SetDirty(mod);
                     }
                     
                     AssetDatabase.SaveAssets();
                 }
-                
-                config.colorBackgrounds = EditorGUILayout.ToggleLeft(new GUIContent("Color Backgrounds", "Adds color to everything, makes it easier on the eyes but can be distracting."), config.colorBackgrounds, GUILayout.MinWidth(10));
-                autoSave = EditorGUILayout.ToggleLeft(new GUIContent("Auto Save", "Enables auto-saving for everything you change in the Mod Builder."), autoSave, GUILayout.MinWidth(10));
-                EditorPrefs.SetBool("TRMB.AutoSave", autoSave);
-                
-                checkBeforeBuilding = EditorGUILayout.ToggleLeft(new GUIContent("Check Before Building", "Enables an optional prompt to confirm you want to build the selected mods. If this is disabled, your mods will instantly build when you press the button."), checkBeforeBuilding, GUILayout.MinWidth(10));
-                EditorPrefs.SetBool("TRMB.CheckBeforeBuilding", checkBeforeBuilding);
-                
-                hidePrivateMods = EditorGUILayout.ToggleLeft(new GUIContent("Hide Private Mods", "Allows you to mark mods as private/WIP."), hidePrivateMods, GUILayout.MinWidth(10));
-                EditorPrefs.SetBool("TRAB.HidePrivateMods", hidePrivateMods);
+
+                using (EditorGUI.ChangeCheckScope changeCheck = new())
+                {
+                    config.colorBackgrounds = EditorGUILayout.ToggleLeft(new GUIContent("Color Backgrounds", "Adds color to everything, makes it easier on the eyes but can be distracting."), config.colorBackgrounds, GUILayout.MinWidth(10));
+                    if (changeCheck.changed) EditorUtility.SetDirty(config);
+                }
+
+                using (EditorGUI.ChangeCheckScope changeCheck = new())
+                {
+                    autoSave = EditorGUILayout.ToggleLeft(new GUIContent("Auto Save", "Enables auto-saving for everything you change in the Mod Builder."), autoSave, GUILayout.MinWidth(10));
+                    if (changeCheck.changed) EditorPrefs.SetBool("TRMB.AutoSave", autoSave);
+                }
+
+                using (EditorGUI.ChangeCheckScope changeCheck = new())
+                {
+                    checkBeforeBuilding = EditorGUILayout.ToggleLeft(new GUIContent("Check Before Building", "Enables an optional prompt to confirm you want to build the selected mods. If this is disabled, your mods will instantly build when you press the button."), checkBeforeBuilding, GUILayout.MinWidth(10));
+                    if (changeCheck.changed) EditorPrefs.SetBool("TRMB.CheckBeforeBuilding", checkBeforeBuilding);
+                }
+
+                using (EditorGUI.ChangeCheckScope changeCheck = new())
+                {
+                    hidePrivateMods = EditorGUILayout.ToggleLeft(new GUIContent("Hide Private Mods", "Allows you to mark mods as private/WIP."), hidePrivateMods, GUILayout.MinWidth(10));
+                    if (changeCheck.changed) EditorPrefs.SetBool("TRAB.HidePrivateMods", hidePrivateMods);
+                }
+
                 search = searchField.OnToolbarGUI(search);
             }
         }
@@ -130,7 +149,7 @@ namespace ThunderRoad.Mods
 
         public void DrawMod(Mod mod)
         {
-            if (mod.name == "Default" || mod == null || !MatchesSearch(mod.name)) return;
+            if (mod == null || mod.name == "Default" || !MatchesSearch(mod.name)) return;
             if (config.colorBackgrounds) GUI.backgroundColor = mod.Color == Color.clear ? Color.white : mod.Color;
             using (EditorGUILayout.VerticalScope verticalScope = new("helpbox"))
             {
@@ -142,11 +161,12 @@ namespace ThunderRoad.Mods
                     genericMenu.AddItem(new(pinned ? "Unpin" : "Pin"), false, () =>
                     {
                         config.pinnedMod = pinned ? null : mod;
+                        EditorUtility.SetDirty(config);
                         if (autoSave) AssetDatabase.SaveAssets();
-                        evt.Use();
                     });
                     
                     genericMenu.ShowAsContext();
+                    evt.Use();
                 }
                 
                 using (new EditorGUILayout.HorizontalScope())
@@ -167,6 +187,7 @@ namespace ThunderRoad.Mods
                             bool sure = EditorUtility.DisplayDialog("Are You Sure?", "Are you sure you would like to delete this mod? This will not delete your Addressables or Jsons.", "Yes", "No");
                             if (!sure) return;
 
+                            if (config.pinnedMod == mod) config.pinnedMod = null;
                             AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(mod));
                             AssetDatabase.Refresh();
                             ModsConfig.Validate();
@@ -178,16 +199,25 @@ namespace ThunderRoad.Mods
                     mod.modFoldedOut = EditorGUILayout.Foldout(mod.modFoldedOut, new GUIContent(mod.modName, config.pinnedMod == mod ? EditorGUIUtility.IconContent("pinned").image : null, tooltip: config.pinnedMod == mod ? $"{mod.modName} (Pinned)" : mod.modName), true, EditorStyles.foldout);
 
                     GUILayout.FlexibleSpace();
-                    if (mod.addressableAssetGroups.Count > 0)
+                    int groupCount = mod.addressableAssetGroups != null ? mod.addressableAssetGroups.Count : 0;
+                    if (groupCount > 0)
                     {
                         Rect addressableRect = GUILayoutUtility.GetRect(135f, EditorGUIUtility.singleLineHeight);
-                        EditorGUI.LabelField(addressableRect, $"{mod.addressableAssetGroups.Count} Addressable Group{(mod.addressableAssetGroups.Count == 1 ? "" : "s")}", EditorStyles.label);
+                        EditorGUI.LabelField(addressableRect, $"{groupCount} Addressable Group{(groupCount == 1 ? "" : "s")}", EditorStyles.label);
                     }
                     
                     if (config.colorBackgrounds)
                     {
                         Rect colorRect = GUILayoutUtility.GetRect(EditorGUIUtility.singleLineHeight, EditorGUIUtility.singleLineHeight, GUILayout.Width(EditorGUIUtility.singleLineHeight));
-                        mod.Color = EditorGUI.ColorField(colorRect, GUIContent.none, mod.Color, false, true, false);
+                        using (EditorGUI.ChangeCheckScope changeCheck = new())
+                        {
+                            Color newColor = EditorGUI.ColorField(colorRect, GUIContent.none, mod.Color, false, true, false);
+                            if (changeCheck.changed)
+                            {
+                                mod.Color = newColor;
+                                EditorUtility.SetDirty(mod);
+                            }
+                        }
                     }
 
                     if (!mod.modFoldedOut)
@@ -206,7 +236,7 @@ namespace ThunderRoad.Mods
                             DrawBar(false);
                             mod.selected = EditorGUILayout.ToggleLeft(new GUIContent("Build", "Whether this mod will be built and exported when you press \"Build Selected Mods\""), mod.selected, GUILayout.Width(70), GUILayout.MinWidth(10f));
                             mod.compileConnectedProjects = EditorGUILayout.ToggleLeft(new GUIContent("Compile Connected Projects", $"Whether to run compilation on every selected Script Bridge asset and export the assemblies to {(Common.IsAndroidPlatform ? "your headset's Mods folder" : "your game's Mods folder")}"), mod.compileConnectedProjects, GUILayout.Width(190), GUILayout.MinWidth(10f));
-                            if (mod.addressableAssetGroups.Count > 0)
+                            if (mod.addressableAssetGroups != null && mod.addressableAssetGroups.Count > 0)
                             {
                                 DrawBar();
                                 GUILayout.Label("Mod Addressables Groups", GUILayout.ExpandWidth(true), GUILayout.MinWidth(200));
@@ -220,7 +250,7 @@ namespace ThunderRoad.Mods
                             mod.exportMode = (AssetBundleBuilderGUI.ExportMode)EditorGUILayout.EnumPopup(GUIContent.none, mod.exportMode, GUILayout.Width(80f));
                             GUILayout.Space(4f);
                             DrawBar();
-                            mod.zipCatalogFiles = EditorGUILayout.ToggleLeft(new GUIContent("Export Jsons", $"Whether to export all your mod's Json files to to {(Common.IsAndroidPlatform ? "your headset's Mods folder" : "your game's Mods folder")}"), mod.zipCatalogFiles, GUILayout.Width(100f), GUILayout.MinWidth(10f));
+                            mod.zipCatalogFiles = EditorGUILayout.ToggleLeft(new GUIContent("Export Jsons", $"Whether to export all your mod's Json files to {(Common.IsAndroidPlatform ? "your headset's Mods folder" : "your game's Mods folder")}"), mod.zipCatalogFiles, GUILayout.Width(100f), GUILayout.MinWidth(10f));
                             DrawBar(false);
 
                             if (changeCheckScope.changed)
@@ -239,7 +269,7 @@ namespace ThunderRoad.Mods
                         using (new EditorGUI.DisabledScope(true))
                             EditorGUILayout.ObjectField(GUIContent.none, mod, typeof(Mod), true, GUILayout.Height(EditorGUIUtility.singleLineHeight * 2 + EditorGUIUtility.standardVerticalSpacing * 2 + 14), GUILayout.Width(270));
 
-                        if (mod.addressableAssetGroups.Count > 0)
+                        if (mod.addressableAssetGroups != null && mod.addressableAssetGroups.Count > 0)
                             DrawModAddressables(mod);
 
                         GUILayout.FlexibleSpace();
@@ -300,7 +330,7 @@ namespace ThunderRoad.Mods
                     {
                         if (checkBeforeBuilding)
                         {
-                            int count = config.mods.Count(m => m.selected);
+                            int count = config.mods.Count(m => m != null && m.selected);
                             bool result = EditorUtility.DisplayDialog("Are You Sure?", $"This will build {count} {(count == 1 ? "mod" : "mods")} and may take a while.", "Yes", "No");
                             if (!result) return;
                         }
@@ -315,8 +345,11 @@ namespace ThunderRoad.Mods
                     }
 
                     GUILayout.Space(2f);
-                    clearCache = EditorGUILayout.ToggleLeft(new GUIContent("Clear Build Cache", "If checked, cached files from previous builds will be deleted before your mods are built"), clearCache);
-                    EditorPrefs.SetBool("TRAB.ClearCache", clearCache);
+                    using (EditorGUI.ChangeCheckScope changeCheck = new())
+                    {
+                        clearCache = EditorGUILayout.ToggleLeft(new GUIContent("Clear Build Cache", "If checked, cached files from previous builds will be deleted before your mods are built"), clearCache);
+                        if (changeCheck.changed) EditorPrefs.SetBool("TRAB.ClearCache", clearCache);
+                    }
                 }
                 
                 using (new EditorGUILayout.VerticalScope("helpbox", GUILayout.ExpandWidth(true)))
@@ -359,20 +392,26 @@ namespace ThunderRoad.Mods
                                 ModsConfig.CreateNew(assetName);
                             }
 
-                            if (GUILayout.Button(new GUIContent("Open Addressables Window", "Opens the SDK Addressables Groups tab"))) EditorApplication.ExecuteMenuItem("Tools/Addressables Groups (SDK)");
+                            if (GUILayout.Button(new GUIContent("Open Addressables Window", "Opens the SDK Addressables Groups tab"))) EditorApplication.ExecuteMenuItem("Tools/Mods/Addressables Groups (SDK)");
                         }
 
                         if (GUILayout.Button(new GUIContent(EditorGUIUtility.FindTexture("d_console.warnicon"), "Validate all bundles to remove missing entries and groups"), GUILayout.Width(EditorGUIUtility.singleLineHeight * 2.2f), GUILayout.Height(EditorGUIUtility.singleLineHeight * 2.2f)))
                         {
-                            AddressableAssetSettingsDefaultObject.Settings.RemoveMissingAddressableReferences();
-                            foreach (Mod mod in config.mods)
+                            if (AddressableAssetSettingsDefaultObject.Settings != null)
                             {
-                                mod.addressableAssetGroups.RemoveAll(r => r == null);
-                                config.OnValidate();
+                                AddressableAssetSettingsDefaultObject.Settings.RemoveMissingAddressableReferences();
+                                EditorUtility.SetDirty(AddressableAssetSettingsDefaultObject.Settings);
                             }
 
+                            foreach (Mod mod in config.mods)
+                            {
+                                if (mod == null || mod.addressableAssetGroups == null) continue;
+                                mod.addressableAssetGroups.RemoveAll(r => r == null);
+                                EditorUtility.SetDirty(mod);
+                            }
+
+                            config.OnValidate();
                             EditorUtility.SetDirty(config);
-                            EditorUtility.SetDirty(AddressableAssetSettingsDefaultObject.Settings);
                         }
                         
                         GUILayout.Space(1f);
@@ -385,11 +424,17 @@ namespace ThunderRoad.Mods
                 GUILayout.Label(new GUIContent("Export Parameters", "Options for what happens during and after a build"), EditorStyles.boldLabel);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    runGameAfterBuild = EditorGUILayout.ToggleLeft(new GUIContent("Run Game After Build", $"Whether to launch Blade & Sorcery{(Common.IsAndroidPlatform ? ": (Nomad)": "")} after building"), runGameAfterBuild, GUILayout.Width(160));
-                    EditorPrefs.SetBool("TRAB.RunGameAfterBuild", runGameAfterBuild);
-                    
-                    cleanDestination = EditorGUILayout.ToggleLeft(new GUIContent("Clean Destination", "If enabled, all old mod files in the build location will be cleared before copying new files over"), cleanDestination, GUILayout.Width(160));
-                    EditorPrefs.SetBool("TRAB.CleanDestination", cleanDestination);
+                    using (EditorGUI.ChangeCheckScope changeCheck = new())
+                    {
+                        runGameAfterBuild = EditorGUILayout.ToggleLeft(new GUIContent("Run Game After Build", $"Whether to launch Blade & Sorcery{(Common.IsAndroidPlatform ? ": (Nomad)" : "")} after building"), runGameAfterBuild, GUILayout.Width(160));
+                        if (changeCheck.changed) EditorPrefs.SetBool("TRAB.RunGameAfterBuild", runGameAfterBuild);
+                    }
+
+                    using (EditorGUI.ChangeCheckScope changeCheck = new())
+                    {
+                        cleanDestination = EditorGUILayout.ToggleLeft(new GUIContent("Clean Destination", "If enabled, all old mod files in the build location will be cleared before copying new files over"), cleanDestination, GUILayout.Width(160));
+                        if (changeCheck.changed) EditorPrefs.SetBool("TRAB.CleanDestination", cleanDestination);
+                    }
                     
                     GUILayout.FlexibleSpace();
                 }
@@ -399,19 +444,24 @@ namespace ThunderRoad.Mods
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Label(new GUIContent("Launch Arguments", "Arguments given to the game on launch, for quickly skipping the main menu or loading into a level"), EditorStyles.boldLabel, GUILayout.Width(120));
-                    runGameArguments = GUILayout.TextField(runGameArguments, GUILayout.ExpandWidth(true));
-                    EditorPrefs.SetString("TRAB.RunGameArguments", runGameArguments);
+                    using (EditorGUI.ChangeCheckScope changeCheck = new())
+                    {
+                        runGameArguments = GUILayout.TextField(runGameArguments, GUILayout.ExpandWidth(true));
+                        if (changeCheck.changed) EditorPrefs.SetString("TRAB.RunGameArguments", runGameArguments);
+                    }
 
                     if (GUILayout.Button("Run Game", GUILayout.Width(90)))
                     {
+                        SetBuilderSettings();
                         MethodInfo runGame = typeof(AssetBundleBuilderGUI).GetMethod("RunGame", BindingFlags.Static | BindingFlags.NonPublic);
-                        runGame.Invoke(null, null);
+                        runGame?.Invoke(null, null);
                     }
 
                     if (GUILayout.Button("Stop Game", GUILayout.Width(90)))
                     {
+                        SetBuilderSettings();
                         MethodInfo stopGame = typeof(AssetBundleBuilderGUI).GetMethod("StopGame", BindingFlags.Static | BindingFlags.NonPublic);
-                        stopGame.Invoke(null, null);
+                        stopGame?.Invoke(null, null);
                     }
                 }
 
@@ -437,6 +487,15 @@ namespace ThunderRoad.Mods
             }
         }
 
+        public void SetBuilderSettings()
+        {
+            AssetBundleBuilderGUI.clearCache = clearCache;
+            AssetBundleBuilderGUI.gameExePath = gameExePath;
+            AssetBundleBuilderGUI.cleanDestination = cleanDestination;
+            AssetBundleBuilderGUI.runGameArguments = runGameArguments;
+            AssetBundleBuilderGUI.runGameAfterBuild = runGameAfterBuild;
+        }
+
         private void DelayCall()
         {
             EditorApplication.delayCall -= DelayCall;
@@ -451,18 +510,14 @@ namespace ThunderRoad.Mods
 
             AssetBundleBuilderGUI.assetBundleGroups.Clear();
             AssetBundleBuilderGUI.assetBundleGroups.AddRange(config.mods.Where(m => m != null));
-            AssetBundleBuilderGUI.clearCache = clearCache;
-            AssetBundleBuilderGUI.gameExePath = gameExePath;
-            AssetBundleBuilderGUI.cleanDestination = cleanDestination;
-            AssetBundleBuilderGUI.runGameArguments = runGameArguments;
-            AssetBundleBuilderGUI.runGameAfterBuild = runGameAfterBuild;
+            SetBuilderSettings();
 
             foreach (Mod mod in config.mods)
             {
                 if (mod == null || !mod.selected) continue;
                 AssetBundleBuilder.exportFolderName = mod.folderName;
 
-                if (mod.isMod && !mod.scriptBridges.IsNullOrEmpty())
+                if (mod.isMod && mod.compileConnectedProjects && !mod.scriptBridges.IsNullOrEmpty())
                 {
                     ScriptBridge[] validBridges = mod.scriptBridges.Where(sb => sb != null).ToArray();
                     if (validBridges.Length == 0) continue;
@@ -484,7 +539,7 @@ namespace ThunderRoad.Mods
                                 {
                                     scriptBridge.BuildDlls(buildPath, buildTarget, result => results.Add(result));
                                 }
-                                catch (System.Exception ex)
+                                catch (Exception ex)
                                 {
                                     Debug.LogException(ex);
                                     results.Add(ScriptBridge.BuildResult.Exception);
@@ -492,21 +547,16 @@ namespace ThunderRoad.Mods
                             }
                         });
 
-                        buildDllsTask.Wait();
-                        int lastCount = -1;
-
-                        while (results.Count < totalValid)
+                        while (!buildDllsTask.IsCompleted || results.Count < totalValid)
                         {
-                            if (results.Count != lastCount)
+                            int builtCount = results.Count;
+                            if (EditorUtility.DisplayCancelableProgressBar("Build Assemblies", $"Waiting for assemblies to finish building... {builtCount}/{totalValid} built.", (float)builtCount / totalValid))
                             {
-                                lastCount = results.Count;
-                                if (EditorUtility.DisplayCancelableProgressBar("Build Assemblies", $"Waiting for assemblies to finish building... {lastCount}/{totalValid} built.", (float)lastCount / totalValid))
-                                {
-                                    Debug.LogWarning("[Mods] Assembly build cancelled by user.");
-                                    return;
-                                }
+                                Debug.LogWarning("[Mods] Assembly build cancelled by user.");
+                                return;
                             }
-                            System.Threading.Thread.Sleep(50);
+
+                            Thread.Sleep(50);
                         }
                     }
                     finally
@@ -526,7 +576,7 @@ namespace ThunderRoad.Mods
             methodInfo?.Invoke(null, null);
         }
 
-        public void OnDestroy() =>  EditorApplication.delayCall -= DelayCall;
+        public void OnDestroy() => EditorApplication.delayCall -= DelayCall;
 
         public bool MatchesSearch(string name)
         {
@@ -546,7 +596,19 @@ namespace ThunderRoad.Mods
 
         public void ExportJsons(AssetBundleGroup assetBundleGroup)
         {
+            SetBuilderSettings();
+            if (string.IsNullOrEmpty(AssetBundleBuilderGUI.gameExePath))
+            {
+                Debug.LogError("[Mods] Game executable path is not set!");
+                return;
+            }
+
             string catalogFullPath = Path.Combine(Directory.GetCurrentDirectory(), ThunderRoadSettings.current.catalogsEditorPath, "Mods", assetBundleGroup.folderName);
+            if (!Directory.Exists(catalogFullPath))
+            {
+                Debug.LogError($"[Mods] Catalog folder does not exist: {catalogFullPath}");
+                return;
+            }
 
             string exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);
             string destinationDir = Path.Combine(exeDirectory, $"{Path.GetFileNameWithoutExtension(AssetBundleBuilderGUI.gameExePath)}_Data/StreamingAssets/Mods", assetBundleGroup.folderName);
@@ -570,7 +632,20 @@ namespace ThunderRoad.Mods
 
         public void ExportJsondb(AssetBundleGroup assetBundleGroup)
         {
+            SetBuilderSettings();
+            if (string.IsNullOrEmpty(AssetBundleBuilderGUI.gameExePath))
+            {
+                Debug.LogError("[Mods] Game executable path is not set!");
+                return;
+            }
+
             string catalogFullPath = Path.Combine(Directory.GetCurrentDirectory(), ThunderRoadSettings.current.catalogsEditorPath, "Mods", assetBundleGroup.folderName);
+            if (!Directory.Exists(catalogFullPath))
+            {
+                Debug.LogError($"[Mods] Catalog folder does not exist: {catalogFullPath}");
+                return;
+            }
+
             string jsonDbPath = AssetBundleBuilderGUI.ZipCatalogFiles(catalogFullPath, assetBundleGroup.folderName);
 
             string exeDirectory = Path.GetDirectoryName(AssetBundleBuilderGUI.gameExePath);

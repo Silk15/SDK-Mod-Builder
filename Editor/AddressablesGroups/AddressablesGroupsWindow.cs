@@ -24,8 +24,11 @@ namespace ThunderRoad.Mods
         public void OnEnable()
         {
             config = ModsConfig.Instance;
-            LoadTreeView();
-            LoadSearch();
+            if (AddressableAssetSettingsDefaultObject.Settings != null)
+            {
+                LoadTreeView();
+                LoadSearch();
+            }
         }
 
         public void OnGUI()
@@ -37,6 +40,12 @@ namespace ThunderRoad.Mods
                 return;
             }
 
+            if (groupsTreeView == null)
+            {
+                LoadTreeView();
+                LoadSearch();
+            }
+
             using (new GUILayout.HorizontalScope(EditorStyles.toolbar))
             {
                 if (GUILayout.Button("Expand All", EditorStyles.toolbarButton)) groupsTreeView.ExpandAll();
@@ -44,16 +53,32 @@ namespace ThunderRoad.Mods
                 if (GUILayout.Button("Refresh", EditorStyles.toolbarButton)) groupsTreeView.Reload();
 
                 GUILayout.FlexibleSpace();
-                config.warnIfNoLabels = EditorGUILayout.ToggleLeft("Warn If No Labels", config.warnIfNoLabels);
+                using (EditorGUI.ChangeCheckScope changeCheck = new())
+                {
+                    config.warnIfNoLabels = EditorGUILayout.ToggleLeft("Warn If No Labels", config.warnIfNoLabels);
+                    if (changeCheck.changed) EditorUtility.SetDirty(config);
+                }
+
                 bool newValue = EditorGUILayout.ToggleLeft("Draw Sub Assets", config.drawSubAssets);
                 if (newValue != config.drawSubAssets)
                 {
                     config.drawSubAssets = newValue;
+                    EditorUtility.SetDirty(config);
                     groupsTreeView.Reload();
                 }
 
-                config.colorBackgrounds = EditorGUILayout.ToggleLeft("Color Backgrounds", config.colorBackgrounds);
-                groupsTreeView.searchString = searchField.OnToolbarGUI(groupsTreeView.searchString);
+                using (EditorGUI.ChangeCheckScope changeCheck = new())
+                {
+                    config.colorBackgrounds = EditorGUILayout.ToggleLeft("Color Backgrounds", config.colorBackgrounds);
+                    if (changeCheck.changed) EditorUtility.SetDirty(config);
+                }
+
+                string newSearch = searchField.OnToolbarGUI(groupsTreeView.searchString);
+                if (newSearch != groupsTreeView.searchString)
+                {
+                    groupsTreeView.searchString = newSearch;
+                    groupsTreeView.Reload();
+                }
             }
 
             Rect treeRect = GUILayoutUtility.GetRect(0, 100000, 0, 100000);

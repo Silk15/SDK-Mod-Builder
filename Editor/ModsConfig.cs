@@ -19,13 +19,13 @@ namespace ThunderRoad.Mods
         public const string ConfigPath = "Assets/Personal/Mods/ModsConfig.asset";
         public const string DefaultModPath = "Assets/Personal/Mods";
         private static ModsConfig config;
+        private bool pendingDefaultModCreation;
         
         [GroupNext("path")]
         [GUIColor(nameof(DirectoryColor))]
         public string modPath = "Assets/Personal/Mods";
         
         [GroupNext("Mods")]
-        [SerializeReference]
         public List<Mod> mods = new();
         public Mod pinnedMod;
 
@@ -36,7 +36,6 @@ namespace ThunderRoad.Mods
         public List<AddressableAssetGroup> readonlyGroups = new();
         
         [GroupNext("Customisation")]
-        [SerializeReference]
         public Mod defaultMod;
         public Color noLabelsColor = new(0.8f, 0.4f, 0.2f, 1.0f);
 
@@ -80,17 +79,18 @@ namespace ThunderRoad.Mods
                 Mod mod = CreateNew(group.name);
                 mod.folderName = group.folderName;
                 mod.isDefault = group.isDefault;
-                mod.addressableAssetGroups = group.addressableAssetGroups.ToList();
+                mod.addressableAssetGroups = group.addressableAssetGroups != null ? group.addressableAssetGroups.ToList() : new();
                 mod.selected = group.selected;
                 mod.exportAfterBuild = group.exportAfterBuild;
                 mod.exportMode = group.exportMode;
                 mod.zipCatalogFiles = group.zipCatalogFiles;
-                mod.scriptBridges = group.scriptBridges.ToList();
+                mod.scriptBridges = group.scriptBridges != null ? group.scriptBridges.ToList() : new();
                 mod.modName = group.modName;
                 mod.modDescription = group.modDescription;
                 mod.modAuthor = group.modAuthor;
                 mod.modVersion = group.modVersion;
                 mod.modThumbnail = group.modThumbnail;
+                EditorUtility.SetDirty(mod);
                 modsConverted.Add(mod.modName);
                 AssetDatabase.DeleteAsset(path);
             }
@@ -101,18 +101,17 @@ namespace ThunderRoad.Mods
 
         public static bool IsNameTaken(string name, out Mod mod)
         {
-            bool nameTaken = false;
             for (int i = 0; i < Instance.mods.Count; i++)
             {
-                if (Instance.mods[i].name == name)
+                if (Instance.mods[i] != null && Instance.mods[i].name == name)
                 {
                     mod = Instance.mods[i];
-                    nameTaken = true;
+                    return true;
                 }
             }
 
             mod = null;
-            return nameTaken;
+            return false;
         }
 
         public static Mod CreateNew(string name = "")
@@ -148,10 +147,13 @@ namespace ThunderRoad.Mods
             if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
 
             config = AssetDatabase.LoadAssetAtPath<ModsConfig>(ConfigPath);
-            foreach (string guid in AssetDatabase.FindAssets("t:ModConfig"))
+            if (config == null)
             {
-                config = AssetDatabase.LoadAssetAtPath<ModsConfig>(AssetDatabase.GUIDToAssetPath(guid));
-                break;
+                foreach (string guid in AssetDatabase.FindAssets("t:ModsConfig"))
+                {
+                    config = AssetDatabase.LoadAssetAtPath<ModsConfig>(AssetDatabase.GUIDToAssetPath(guid));
+                    if (config != null) break;
+                }
             }
             
             if (config == null)
@@ -166,7 +168,7 @@ namespace ThunderRoad.Mods
 
         public void OnValidate()
         {
-            CheckDefaultMod();
+            CheckDefaultMod(false);
             for (int i = mods.Count - 1; i >= 0; i--)
             {
                 Mod mod = mods[i];
@@ -177,7 +179,7 @@ namespace ThunderRoad.Mods
                 }
                 
                 mod.OnValidate();
-                if (mod.addressableAssetGroups == null) continue;
+                if (mod == defaultMod || mod.addressableAssetGroups == null || defaultMod == null || defaultMod.addressableAssetGroups == null) continue;
                 for (int j = defaultMod.addressableAssetGroups.Count - 1; j >= 0; j--)
                 {
                     AddressableAssetGroup group = defaultMod.addressableAssetGroups[j];
@@ -190,24 +192,48 @@ namespace ThunderRoad.Mods
             {
                 string path = AssetDatabase.GUIDToAssetPath(guids[i]);
                 Mod mod = AssetDatabase.LoadAssetAtPath<Mod>(path);
-                if (!mods.Contains(mod)) mods.Add(mod);
+                if (mod != null && !mods.Contains(mod)) mods.Add(mod);
             }
             
             subAssetReferences.Clear();
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                foreach (Type type in assembly.GetTypes())
-                    if (type.IsSubclassOf(typeof(SubAssetReference)))
-                    {
-                        SubAssetReference subAssetReference = (SubAssetReference)Activator.CreateInstance(type);
-                        subAssetReferences.Add(subAssetReference);
-                    }
+                Type[] types;
+                try
+                {
+                    types = assembly.GetTypes();
+                }
+                catch (ReflectionTypeLoadException e)
+                {
+                    types = e.Types;
+                }
+
+                foreach (Type type in types)
+                {
+                    if (type == null || type.IsAbstract || !type.IsSubclassOf(typeof(SubAssetReference))) continue;
+                    SubAssetReference subAssetReference = (SubAssetReference)Activator.CreateInstance(type);
+                    subAssetReferences.Add(subAssetReference);
+                }
             }
         }
 
-        public void CheckDefaultMod()
+        public void CheckDefaultMod(bool allowCreate = true)
         {
-            if (defaultMod == null) defaultMod = CreateNew("Default");
+            if (defaultMod == null) defaultMod = GetMod("Default");
+            if (defaultMod == null)
+            {
+                if (allowCreate)
+                {
+                    defaultMod = CreateNew("Default");
+                }
+                else if (!pendingDefaultModCreation)
+                {
+                    pendingDefaultModCreation = true;
+                    EditorApplication.delayCall += CreateDefaultModDelayed;
+                }
+            }
+
+            if (defaultMod == null) return;
             int index = mods.IndexOf(defaultMod);
             if (index > 0)
             {
@@ -215,14 +241,22 @@ namespace ThunderRoad.Mods
                 mods.Insert(0, defaultMod);
             }
             
-            if (!mods.Contains(defaultMod)) mods.Add(defaultMod);
+            if (!mods.Contains(defaultMod)) mods.Insert(0, defaultMod);
+        }
+
+        private void CreateDefaultModDelayed()
+        {
+            pendingDefaultModCreation = false;
+            if (this == null) return;
+            CheckDefaultMod(true);
+            EditorUtility.SetDirty(this);
         }
 
         public Mod GetMod(string name)
         {
             for (int i = 0; i < mods.Count; i++)
             {
-                if (mods[i].name == name)
+                if (mods[i] != null && mods[i].name == name)
                     return mods[i];
             }
 
@@ -231,7 +265,7 @@ namespace ThunderRoad.Mods
 
         public Mod GetDefaultMod()
         {
-            CheckDefaultMod();
+            CheckDefaultMod(true);
             return defaultMod;
         }
     }

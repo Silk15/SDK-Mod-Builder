@@ -1,14 +1,11 @@
 using UnityEditor;
-using UnityEngine;
 
 namespace ThunderRoad.Mods
 {
     public static class ProjectLinkPause
     {
-        private const string PauseKey = "TRMB.PauseProjectLinkSync";
-
-        private static bool paused;
-        private static bool initialised;
+        public static bool paused;
+        public static bool initialised;
 
         public static bool Paused
         {
@@ -17,7 +14,7 @@ namespace ThunderRoad.Mods
             {
                 if (paused == value) return;
                 paused = value;
-                EditorPrefs.SetBool(PauseKey, paused);
+                EditorPrefs.SetBool("TRMB.PauseProjectLinkSync", paused);
                 SetWatchersEnabled(!paused);
 
                 if (!paused)
@@ -32,16 +29,16 @@ namespace ThunderRoad.Mods
         }
 
         [InitializeOnLoadMethod]
-        private static void Init()
+        public static void Init()
         {
             if (initialised) return;
             initialised = true;
 
-            paused = EditorPrefs.GetBool(PauseKey, false);
-            SetWatchersEnabled(!paused);
+            paused = EditorPrefs.GetBool("TRMB.PauseProjectLinkSync", false);
+            if (paused) SetWatchersEnabled(false);
         }
 
-        private static void SetWatchersEnabled(bool enabled)
+        public static void SetWatchersEnabled(bool enabled)
         {
             foreach (ProjectLink link in ProjectLink.GetAllLinks())
             {
